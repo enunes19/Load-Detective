@@ -18,6 +18,12 @@ PKG_DIR = None  # set by install()
 
 
 class Meta(type):
+    def __new__(mcs, name, bases, ns, **kwargs):  # allow class Flow(Base, domain=...)
+        return super().__new__(mcs, name, bases, ns)
+
+    def __init__(cls, name, bases, ns, **kwargs):
+        super().__init__(name, bases, ns)
+
     def __getattr__(cls, name):
         if name.startswith("__"):
             raise AttributeError(name)
@@ -203,7 +209,8 @@ def install(package_dir):
         "homeassistant.helpers.device_registry", "homeassistant.helpers.entity",
         "homeassistant.helpers.event", "homeassistant.helpers.start",
         "homeassistant.helpers.config_validation", "homeassistant.helpers.typing",
-        "homeassistant.util", "homeassistant.util.dt",
+        "homeassistant.util", "homeassistant.util.dt", "homeassistant.data_entry_flow",
+        "homeassistant.helpers.selector",
     ]:
         mod(name)
     if "voluptuous" not in sys.modules:
@@ -230,6 +237,8 @@ def install(package_dir):
     ir.IssueSeverity = type("IssueSeverity", (), {"WARNING": "warning"})
     helpers = sys.modules["homeassistant.helpers"]
     helpers.issue_registry = ir
+    helpers.selector = sys.modules["homeassistant.helpers.selector"]
+    sys.modules["homeassistant"].config_entries = sys.modules["homeassistant.config_entries"]
     helpers.entity_registry = sys.modules["homeassistant.helpers.entity_registry"]
     helpers.config_validation = sys.modules["homeassistant.helpers.config_validation"]
     sys.modules["homeassistant.helpers.entity_registry"].EVENT_ENTITY_REGISTRY_UPDATED = "entity_registry_updated"

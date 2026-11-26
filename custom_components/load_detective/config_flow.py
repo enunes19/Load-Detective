@@ -43,6 +43,19 @@ def _watts_to_text(watts: dict[str, float]) -> str:
     return "\n".join(f"{k}: {v:g}" for k, v in sorted(watts.items()))
 
 
+def _parse_watts(value: str) -> float:
+    """'110', or 'bulbs x watts' such as '6 x 9' (also '6x9' or '6*9'), as total watts."""
+    text = value.strip().lower().replace("*", "x").replace("\u00d7", "x")
+    if "x" in text:
+        count, _sep, each = text.partition("x")
+        total = float(count.strip()) * float(each.strip().removesuffix("w").strip())
+    else:
+        total = float(text.removesuffix("w").strip())
+    if total <= 0:
+        raise ValueError(value)
+    return total
+
+
 def _text_to_watts(text: str) -> dict[str, float]:
     """Parse 'entity_id: watts' lines. Raises ValueError on a bad line."""
     out: dict[str, float] = {}
@@ -54,7 +67,7 @@ def _text_to_watts(text: str) -> dict[str, float]:
         key = key.strip()
         if not sep or ("." not in key and key != "boiler"):
             raise ValueError(line)
-        out[key] = float(val.strip())
+        out[key] = _parse_watts(val)
     return out
 
 

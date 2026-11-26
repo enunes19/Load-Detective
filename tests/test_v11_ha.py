@@ -99,6 +99,17 @@ class HarnessTests(unittest.TestCase):
         self.assertIsNone(mode("water_heater.tank", S("off")))
         self.assertIs(mode("binary_sensor.x", S("unavailable")), self.sensor.IGNORE)
 
+    def test_bulbs_times_watts(self):
+        flow = INSTALLED[1]("config_flow")
+        parse = flow._text_to_watts
+        self.assertEqual(
+            parse("light.kitchen: 6 x 9\nlight.hall: 4x7.5\nlight.den: 3*10w\nmedia_player.tv: 110\n# note"),
+            {"light.kitchen": 54.0, "light.hall": 30.0, "light.den": 30.0, "media_player.tv": 110.0},
+        )
+        for bad in ("light.a: x9", "light.a: 6 x", "light.a: 0 x 9", "light.a: -5", "light.a"):
+            with self.assertRaises(ValueError, msg=bad):
+                parse(bad)
+
     # --- services and rename listener --------------------------------------------------
 
     def _setup(self, with_runtime=True):
