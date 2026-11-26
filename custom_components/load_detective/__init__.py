@@ -189,12 +189,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             update["unique_id"] = data[CONF_SOURCE]
         hass.config_entries.async_update_entry(entry, **update)
 
+    @callback
+    def is_rename(data) -> bool:
+        # Home Assistant insists an event filter is a @callback, or it refuses to listen.
+        return data.get("action") == "update" and "old_entity_id" in data
+
     entry.async_on_unload(
-        hass.bus.async_listen(
-            er.EVENT_ENTITY_REGISTRY_UPDATED,
-            follow_rename,
-            event_filter=lambda data: data.get("action") == "update" and "old_entity_id" in data,
-        )
+        hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, follow_rename, event_filter=is_rename)
     )
     return True
 

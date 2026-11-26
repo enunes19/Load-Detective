@@ -43,7 +43,11 @@ class StubModule(types.ModuleType):
         if name.startswith("__"):
             raise AttributeError(name)
         if name == "callback":
-            return lambda f: f
+            def callback(f):
+                f._hass_callback = True  # what Home Assistant's is_callback() looks for
+                return f
+
+            return callback
         if name[0].isupper() or name.isupper():
             cls = Meta(name, (Anything,), {})
             setattr(self, name, cls)
@@ -150,6 +154,8 @@ class Bus:
         self.listeners = []
 
     def async_listen(self, event_type, listener, event_filter=None):
+        if event_filter is not None and not getattr(event_filter, "_hass_callback", False):
+            raise RuntimeError(f"Event filter {event_filter} is not a callback")  # as real Home Assistant does
         self.listeners.append((event_type, listener, event_filter))
         return lambda: None
 
