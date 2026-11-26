@@ -1,0 +1,105 @@
+blueprint:
+  name: Load Detective - appliance finished
+  description: >
+    Runs your actions when Load Detective sees an appliance cycle end, for
+    example "the dryer is done". It watches the Load Detective activity sensor,
+    so it needs no smart plug on the appliance.
+
+
+    In your actions you can use these variables: `{{ appliance }}` (the
+    appliance name), `{{ cycle_minutes }}` (how long it ran) and
+    `{{ cycle_kwh }}` (the energy it used).
+
+
+    Dryers, the water heater element, the range, the coffee maker and the toaster
+    oven are detected from the whole-home load, so a cycle is only recognised
+    once it has run long enough for the pattern rules (a dryer needs about 25
+    minutes). Short bursts never count.
+  domain: automation
+  author: enunes19
+  source_url: https://github.com/enunes19/Load-Detective/blob/main/blueprints/automation/load_detective/appliance_finished.yaml
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    activity_sensor:
+      name: Load Detective activity sensor
+      description: The sensor named "Load Detective activity".
+      selector:
+        entity:
+          filter:
+            - integration: load_detective
+              domain: sensor
+    appliance:
+      name: Appliance
+      description: Which appliance to announce.
+      default: Dryer
+      selector:
+        select:
+          options:
+            - Dryer
+            - Water heater element
+            - Range / cooking
+            - Coffee maker
+            - Toaster oven
+            - Small appliance
+    quiet_minutes:
+      name: Minutes of quiet before it counts as finished
+      description: >
+        Dryers pause between heating bursts. Waiting a few minutes avoids a
+        false "finished" in the middle of a cycle.
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 30
+          unit_of_measurement: min
+          mode: box
+    min_cycle_minutes:
+      name: Ignore cycles shorter than
+      description: Skips short runs. 0 announces every detected cycle.
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 240
+          unit_of_measurement: min
+          mode: box
+    notify_action:
+      name: What to do
+      description: >
+        For example a phone notification. Use the variables listed above in the
+        message.
+      selector:
+        action: {}
+
+mode: single
+max_exceeded: silent
+
+trigger_variables:
+  activity: !input activity_sensor
+  appliance: !input appliance
+  min_minutes: !input min_cycle_minutes
+
+triggers:
+  - trigger: template
+    value_template: >
+      {% set mine = (state_attr(activity, 'recent_events') or [])
+         | selectattr('appliance', 'eq', appliance) | list %}
+      {{ mine | length > 0 and not mine[-1].ongoing
+         and mine[-1].minutes >= min_minutes | float(0) }}
+    for:
+      minutes: !input quiet_minutes
+
+variables:
+  activity: !input activity_sensor
+  appliance: !input appliance
+  cycle_minutes: >
+    {% set mine = (state_attr(activity, 'recent_events') or [])
+       | selectattr('appliance', 'eq', appliance) | list %}
+    {{ (mine[-1].minutes if mine else 0) | round(0) | int }}
+  cycle_kwh: >
+    {% set mine = (state_attr(activity, 'recent_events') or [])
+       | selectattr('appliance', 'eq', appliance) | list %}
+    {{ (mine[-1].kwh if mine else 0) | round(2) }}
+
+actions: !input notify_action

@@ -195,6 +195,25 @@ what has been learned, and the boiler and oil. It uses only built-in cards.
 
 No boiler? Delete the **Boiler** view at the bottom of the file.
 
+## Blueprints
+
+Two automation blueprints turn the sensors into notifications. Import one with
+its button, then create an automation from it (Settings → Automations →
+Create → Use a blueprint).
+
+- **Appliance finished** ("the dryer is done"). Watches the activity sensor, so
+  no smart plug is needed. Pick the appliance, how many quiet minutes mean it's
+  finished, and your own action (a phone notification, a speaker). Your action
+  can use `{{ appliance }}`, `{{ cycle_minutes }}` and `{{ cycle_kwh }}`.
+  [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fenunes19%2FLoad-Detective%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fload_detective%2Fappliance_finished.yaml)
+- **Oil tank running low.** Alerts when the estimated oil left drops below a
+  level you choose. It needs an oil tank size in the settings, which creates the
+  "oil remaining" sensor.
+  [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fenunes19%2FLoad-Detective%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fload_detective%2Foil_low.yaml)
+
+A cycle is only announced once the pattern rules have recognised it (a dryer
+needs about 25 minutes of its on/off swings), so short runs never trigger it.
+
 ## How live updates work
 
 - Every 30 seconds it classifies the last 6 hours.

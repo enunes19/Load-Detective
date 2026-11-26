@@ -1,0 +1,65 @@
+blueprint:
+  name: Load Detective - oil tank running low
+  description: >
+    Runs your actions when the estimated oil left in the tank drops below a level
+    you choose, so you can order a delivery in time.
+
+
+    It needs an oil tank size in the Load Detective settings (Configure, "Oil
+    tank size"), which creates the "oil remaining" sensor. The figure is an
+    estimate from heating hours and your delivery records, so keep the
+    deliveries list up to date and leave a safety margin.
+
+
+    In your actions you can use `{{ gallons_left }}` (the estimate, in
+    gallons) and `{{ threshold }}` (the level you chose).
+  domain: automation
+  author: enunes19
+  source_url: https://github.com/enunes19/Load-Detective/blob/main/blueprints/automation/load_detective/oil_low.yaml
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    oil_sensor:
+      name: Oil remaining sensor
+      description: The Load Detective sensor named "... oil remaining".
+      selector:
+        entity:
+          filter:
+            - integration: load_detective
+              domain: sensor
+              device_class: volume_storage
+    threshold:
+      name: Alert below
+      description: Gallons left when you want to be told.
+      default: 100
+      selector:
+        number:
+          min: 5
+          max: 1000
+          unit_of_measurement: gal
+          mode: box
+    notify_action:
+      name: What to do
+      description: >
+        For example a phone notification. Use the variables listed above in the
+        message.
+      selector:
+        action: {}
+
+mode: single
+max_exceeded: silent
+
+trigger_variables:
+  threshold: !input threshold
+
+triggers:
+  - trigger: numeric_state
+    entity_id: !input oil_sensor
+    below: !input threshold
+
+variables:
+  threshold: !input threshold
+  oil_sensor: !input oil_sensor
+  gallons_left: "{{ states(oil_sensor) | float(0) | round(0) | int }}"
+
+actions: !input notify_action
