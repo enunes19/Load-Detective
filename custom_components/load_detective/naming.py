@@ -28,6 +28,8 @@ def object_id(title: str, target: str, kind: str = "") -> str:
     ("climate.home|cooling"), a group ("group:light") or the boiler id.
     """
     prefix = slug(title) or DEFAULT_PREFIX
+    if target.startswith("named:"):  # a load the user named: the name speaks for itself
+        target = target[len("named:"):]
     body = slug(target)
     # the boiler's internal id already starts with the domain name
     if body.startswith(DEFAULT_PREFIX + "_"):

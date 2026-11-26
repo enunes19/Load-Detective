@@ -132,6 +132,38 @@
           "description": "Only needed if you have more than one Load Detective set up."
         }
       }
+    },
+    "name_load": {
+      "name": "Name an unknown load",
+      "description": "Give a recurring load Load Detective found (see the Unknown loads sensor or the dashboard) a name. It then gets its own power and energy sensors, and its energy leaves Other.",
+      "fields": {
+        "watts": {
+          "name": "Watts",
+          "description": "The load's size as listed under Unknown loads. The closest match is used."
+        },
+        "name": {
+          "name": "Name",
+          "description": "For example Beer fridge or Sump pump."
+        },
+        "entry_id": {
+          "name": "Entry",
+          "description": "Only needed if you have more than one Load Detective set up."
+        }
+      }
+    },
+    "remove_named_load": {
+      "name": "Remove a named load",
+      "description": "Stop tracking a load you named. Its sensors are removed, and it goes back to the unknown list if it keeps recurring.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "The name you gave it."
+        },
+        "entry_id": {
+          "name": "Entry",
+          "description": "Only needed if you have more than one Load Detective set up."
+        }
+      }
     }
   }
 }

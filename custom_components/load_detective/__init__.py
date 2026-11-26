@@ -15,7 +15,9 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
 from .classifier import TEACHABLE, clean_overrides
-from .const import CONF_SOURCE, CONF_THRESHOLDS, DOMAIN
+from .const import CONF_NAMED_LOADS, CONF_SOURCE, CONF_THRESHOLDS, DOMAIN
+from .discovery import same_size
+from .naming import slug
 from .renames import rename_in_config
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,6 +34,19 @@ TEACH_SCHEMA = vol.Schema(
     }
 )
 
+SERVICE_NAME_LOAD = "name_load"
+NAME_LOAD_SCHEMA = vol.Schema(
+    {
+        vol.Required("watts"): vol.All(vol.Coerce(float), vol.Range(min=20, max=20000)),
+        vol.Required("name"): vol.All(cv.string, vol.Length(min=1, max=40)),
+        vol.Optional("entry_id"): cv.string,
+    }
+)
+SERVICE_REMOVE_LOAD = "remove_named_load"
+REMOVE_LOAD_SCHEMA = vol.Schema(
+    {vol.Required("name"): cv.string, vol.Optional("entry_id"): cv.string}
+)
+
 APPLIANCE_NAMES = {"water_heater": "water heater element", "dryer": "dryer"}
 
 
@@ -45,7 +60,7 @@ def _describe(appliance: str, found: dict) -> str:
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    async def handle_teach(call: ServiceCall) -> dict:
+    def pick_entry(call: ServiceCall):
         entries = [
             e for e in hass.config_entries.async_entries(DOMAIN) if getattr(e, "runtime_data", None)
         ]
@@ -53,12 +68,58 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         if wanted:
             entries = [e for e in entries if e.entry_id == wanted]
         if not entries:
-            raise ServiceValidationError("Load Detective isn't running, so there is nothing to teach.")
+            raise ServiceValidationError("Load Detective isn't running, so there is nothing to do.")
         if len(entries) > 1:
             raise ServiceValidationError(
                 "There is more than one Load Detective set up. Add entry_id to say which one."
             )
-        entry = entries[0]
+        return entries[0]
+
+    async def handle_name_load(call: ServiceCall) -> dict:
+        entry = pick_entry(call)
+        detective = entry.runtime_data
+        name = call.data["name"].strip()
+        key = slug(name)
+        if not key:
+            raise ServiceValidationError("Please give it a name with letters or numbers in it.")
+        saved = [dict(x) for x in entry.options.get(CONF_NAMED_LOADS, [])]
+        if any(slug(str(x.get("name", ""))) == key for x in saved):
+            raise ServiceValidationError(f"There is already a load called {name}.")
+        want = call.data["watts"] / 1000
+        close = [c for c in detective.clusters if same_size(c["kw"], want) or same_size(want, c["kw"])]
+        if not close:
+            listed = ", ".join(f"{c['watts']} W" for c in detective.clusters) or "none yet"
+            raise ServiceValidationError(
+                f"I haven't found an unnamed load near {call.data['watts']:g} W. "
+                f"Unnamed loads right now: {listed}."
+            )
+        cluster = min(close, key=lambda c: abs(c["kw"] - want))
+        saved.append({"name": name, "kw": cluster["kw"], "minutes": cluster["minutes"]})
+        # Saving the options reloads the integration; pulses and learning are kept.
+        hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_NAMED_LOADS: saved})
+        message = (
+            f"{name} is now tracked: about {cluster['watts']} W, usually {cluster['minutes']:.0f} minutes "
+            "at a time. It has its own power and energy sensors (look for it under Load Detective). "
+            "Energy before now isn't revised."
+        )
+        persistent_notification.async_create(
+            hass, message, title="Load Detective: named load", notification_id=f"{DOMAIN}_named"
+        )
+        return {"name": name, "watts": cluster["watts"], "message": message}
+
+    async def handle_remove_load(call: ServiceCall) -> dict:
+        entry = pick_entry(call)
+        key = slug(call.data["name"])
+        saved = [dict(x) for x in entry.options.get(CONF_NAMED_LOADS, [])]
+        kept = [x for x in saved if slug(str(x.get("name", ""))) != key]
+        if len(kept) == len(saved):
+            names = ", ".join(str(x.get("name")) for x in saved) or "none"
+            raise ServiceValidationError(f"No named load called {call.data['name']}. Named loads: {names}.")
+        hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_NAMED_LOADS: kept})
+        return {"removed": call.data["name"]}
+
+    async def handle_teach(call: ServiceCall) -> dict:
+        entry = pick_entry(call)
         appliance = call.data["appliance"]
         name = APPLIANCE_NAMES[appliance]
         try:
@@ -92,6 +153,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         SERVICE_TEACH,
         handle_teach,
         schema=TEACH_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_NAME_LOAD, handle_name_load, schema=NAME_LOAD_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_REMOVE_LOAD, handle_remove_load, schema=REMOVE_LOAD_SCHEMA,
         supports_response=SupportsResponse.OPTIONAL,
     )
     return True

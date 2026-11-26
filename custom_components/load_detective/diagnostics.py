@@ -63,6 +63,9 @@ async def async_get_config_entry_diagnostics(
             "learned_devices": {k: m.summary() for k, m in sorted(det.models.items())},
             "current_kw": {LABEL_NAMES[k]: v for k, v in det.current.items()},
             "recent_events": det.events,
+            "unnamed_loads": det.clusters,
+            "named_loads": det.named,
+            "pulses_collected": len(det.pulses),
             "oil": det.oil,
             "open_repairs": det.open_issues,
             "device_changes_last_6h": {

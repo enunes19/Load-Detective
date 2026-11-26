@@ -136,7 +136,7 @@ class DashboardTests(unittest.TestCase):
         }
         for field in ("used_since_delivery", "rate", "remaining"):
             ids.add(N.object_id("Load Detective", f"boiler_oil_{field}"))
-        ids |= {N.object_id("Load Detective", "activity"), N.object_id("Load Detective", "learned_devices")}
+        ids |= {N.object_id("Load Detective", "activity"), N.object_id("Load Detective", "learned_devices"), N.object_id("Load Detective", "unknown_loads")}
         return {f"sensor.{i}" for i in ids}
 
     def test_entity_ids_exist(self):

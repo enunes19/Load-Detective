@@ -55,6 +55,8 @@ from homeassistant.util import dt as dt_util
 
 from .classifier import (
     ALWAYS_ON,
+    DRYER,
+    WATER_HEATER,
     LABEL_NAMES,
     LABELS,
     OTHER,
@@ -86,6 +88,7 @@ from .const import (
     CONF_EXCLUDE,
     CONF_GROUPS,
     CONF_LEARN_DAYS,
+    CONF_NAMED_LOADS,
     CONF_SOURCE,
     CONF_THRESHOLDS,
     CONF_WATTS,
@@ -94,8 +97,16 @@ from .const import (
     DOMAIN,
     GROUP_DOMAINS,
 )
+from .discovery import (
+    cluster_pulses,
+    drop_explained,
+    find_pulses,
+    match_named,
+    merge_pulses,
+    open_limit_s,
+)
 from .learning import DeviceModel, LEARNED, FIXED, Transition, learn, measure, on_series
-from .naming import object_id
+from .naming import object_id, slug
 from .renames import rename_model_keys
 
 _LOGGER = logging.getLogger(__name__)
@@ -105,6 +116,9 @@ SETTLE_SAMPLES = 30  # 15 minutes at 30 s
 UPDATE_INTERVAL = timedelta(seconds=STEP_S)
 MAX_EVENTS_ATTR = 15
 MEASURE_AFTER_S = 420  # wait this long after a switch before measuring it
+DISCOVER_EVERY_S = 300  # look for new recurring loads this often
+DISCOVER_CONTEXT_S = 3 * 3600  # history before a window, so a pulse that began earlier is paired
+ANNOUNCE_EVERY_S = 12 * 3600
 ISSUE_AFTER_S = 900  # a problem must last this long before a Repairs notice appears
 POWER_UNITS = ("W", "kW", "MW")
 
@@ -265,7 +279,7 @@ def _learn_job(samples, entity_changes, models, slow_entities):
     return learn(times, values, transitions, models)
 
 
-def _run_job(samples, now_ts, settings, intervals, kw_by_key, ready, all_ts, boiler_ivs):
+def _run_job(samples, now_ts, settings, intervals, kw_by_key, ready, all_ts, boiler_ivs, named=()):
     """Executor: build the grid, credit known devices, classify, measure switches."""
     times, values = resample(samples, now_ts - BUFFER_S, now_ts)
     hours = [
@@ -286,6 +300,18 @@ def _run_job(samples, now_ts, settings, intervals, kw_by_key, ready, all_ts, boi
         dev_power[key] = series
         for i, x in enumerate(series):
             known[i] += x
+    # loads the user named (a refrigerator, say): credit their pulses like a watched device
+    if named:
+        pulses, open_pulses = find_pulses(times, values)
+        for key, spans in match_named(pulses, open_pulses, list(named), now_ts).items():
+            series = [0.0] * len(times)
+            for start, end, kw in spans:
+                for i, t in enumerate(times):
+                    if t >= start and (end is None or t < end) and values[i] is not None:
+                        series[i] = kw
+            dev_power[key] = series
+            for i, x in enumerate(series):
+                known[i] += x
     # scale down if watched devices would exceed the measured load
     for i, v in enumerate(values):
         if v is not None and known[i] > v and known[i] > 0:
@@ -301,6 +327,37 @@ def _run_job(samples, now_ts, settings, intervals, kw_by_key, ready, all_ts, boi
             steps.append((tr.key, measure(times, values, times[0], tr, sorted_ts)))
     boiler_on = on_series(times, boiler_ivs) if boiler_ivs is not None else None
     return times, values, out, events, dev_power, steps, boiler_on
+
+
+def _discovery_job(samples, start_ts, end_ts, now_ts, change_ts, settings):
+    """Executor: pulses that ended between start_ts and end_ts, minus what is already explained."""
+    if len(samples) < 10:
+        return []
+    first = max(samples[0][0], start_ts - DISCOVER_CONTEXT_S)
+    times, values = resample(samples, first, now_ts)
+    if not times:
+        return []
+    hours = [
+        dt_util.as_local(datetime.fromtimestamp(t, tz=timezone.utc)).hour for t in times
+    ]
+    pulses, _open = find_pulses(times, values)
+    pulses = [p for p in pulses if start_ts < p[1] <= end_ts]
+    if not pulses:
+        return []
+    # What the rules explain with confidence (water heater, dryer). Cooking and
+    # small-appliance bursts stay in: a dishwasher lands there, and it is worth naming.
+    spans = []
+    n = len(times)
+    chunk, context = 720, 360
+    for i in range(0, n, chunk):
+        a, b = max(0, i - context), min(n, i + chunk)
+        _out, events = classify(values[a:b], hours[a:b], settings)
+        spans.extend(
+            (times[a + e["start"]], times[a + e["end"]])
+            for e in events
+            if e["label"] in (WATER_HEATER, DRYER)
+        )
+    return drop_explained(pulses, spans, change_ts)
 
 
 def _teach_job(samples, now_ts, minutes, appliance, current):
@@ -365,6 +422,27 @@ class LoadDetective:
         self.watts: dict[str, float] = dict(config.get(CONF_WATTS, {}))
         self.learn_days: int = int(config.get(CONF_LEARN_DAYS, DEFAULT_LEARN_DAYS))
 
+        # Loads the user has named (from recurring pulses), each with its own sensors.
+        self.named: dict[str, dict] = {}
+        for item in config.get(CONF_NAMED_LOADS, []) or []:
+            try:
+                name, kw = str(item["name"]).strip(), float(item["kw"])
+                key = f"named:{slug(name)}"
+                if name and slug(name) and kw > 0 and key not in self.named:
+                    self.named[key] = {
+                        "name": name, "kw": kw, "minutes": float(item.get("minutes") or 0),
+                    }
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+        # Recurring loads nobody has named yet.
+        self.pulses: list[tuple[float, float, float]] = []
+        self.discovered_until: float | None = None
+        self.discovery_since: float | None = None
+        self.clusters: list[dict] = []
+        self._discovering = False
+        self._last_discovery = 0.0
+        self._announced: set[str] = set()
+        self._announced_ts = 0.0
         self.group_members: dict[str, list[str]] = {d: [] for d in self.group_domains}
         self.models: dict[str, DeviceModel] = {}
         self.samples: deque[tuple[float, float]] = deque()
@@ -642,6 +720,25 @@ class LoadDetective:
             )
             _LOGGER.info("Load Detective learned from %d past switches", added)
 
+        if samples and len(samples) >= 10:
+            start_ts = max(self.discovered_until or 0.0, samples[0][0])
+            end_ts = end.timestamp() - 900
+            change_ts = sorted(ts for changes in entity_changes.values() for ts, _m in changes)
+            if end_ts > start_ts + 3600:
+                try:
+                    new = await self.hass.async_add_executor_job(
+                        _discovery_job, samples, start_ts, end_ts, end.timestamp(), change_ts, self.settings,
+                    )
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("Load Detective could not search past history for recurring loads")
+                    new = []
+                self.pulses = merge_pulses(self.pulses, new, end.timestamp())
+                self.discovered_until = end_ts
+                if self.discovery_since is None:
+                    self.discovery_since = start_ts
+                self._rebuild_clusters()
+                self._save()
+
         cutoff = buf_start.timestamp() - 900
         self.samples.extend(s for s in samples if s[0] >= cutoff)
 
@@ -664,6 +761,13 @@ class LoadDetective:
         return {
             **self.heat,
             "models": {k: m.to_record() for k, m in self.models.items() if m.deltas or m.until},
+            "discovery": {
+                "pulses": [[round(a, 1), round(b, 1), c] for a, b, c in self.pulses],
+                "until": self.discovered_until,
+                "since": self.discovery_since,
+                "announced": sorted(self._announced),
+                "announced_ts": self._announced_ts,
+            },
         }
 
     def _save(self) -> None:
@@ -674,7 +778,8 @@ class LoadDetective:
         if not isinstance(stored, dict):
             return
         records = stored.get("models")
-        rest = {k: v for k, v in stored.items() if k != "models"}
+        rest = {k: v for k, v in stored.items() if k not in ("models", "discovery")}
+        self._restore_discovery(stored.get("discovery"))
         if isinstance(rest.get("daily"), dict):
             self.heat.update(rest)
         if isinstance(records, dict):
@@ -682,6 +787,94 @@ class LoadDetective:
                 model = self.models.get(key)
                 if model is not None:  # devices no longer watched are dropped
                     model.load_record(record)
+
+    def _restore_discovery(self, saved) -> None:
+        if not isinstance(saved, dict):
+            return
+        pulses = []
+        for item in saved.get("pulses") or []:
+            try:
+                a, b, c = float(item[0]), float(item[1]), float(item[2])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if b > a and c > 0:
+                pulses.append((a, b, c))
+        self.pulses = pulses
+        for attr, name in (("discovered_until", "until"), ("discovery_since", "since")):
+            value = saved.get(name)
+            if isinstance(value, (int, float)):
+                setattr(self, attr, float(value))
+        if isinstance(saved.get("announced"), list):
+            self._announced = {str(x) for x in saved["announced"]}
+        if isinstance(saved.get("announced_ts"), (int, float)):
+            self._announced_ts = float(saved["announced_ts"])
+        self._rebuild_clusters()
+
+    def named_specs(self) -> list[tuple[str, float, float]]:
+        """(key, typical kW, how long an unfinished pulse may count) for each named load."""
+        return [(k, v["kw"], open_limit_s(v["minutes"])) for k, v in self.named.items()]
+
+    def _rebuild_clusters(self) -> None:
+        observed = 0.0
+        if self.discovery_since and self.discovered_until:
+            observed = (self.discovered_until - self.discovery_since) / 86400
+        self.clusters = cluster_pulses(
+            self.pulses,
+            [v["kw"] for v in self.named.values()],
+            observed,
+            local=lambda ts: dt_util.as_local(datetime.fromtimestamp(ts, tz=timezone.utc)),
+        )
+
+    def _announce(self, now_ts: float) -> None:
+        """One notice when new recurring loads turn up, at most every 12 hours."""
+        ids = {f"{c['kind']}:{int(round(c['watts'], -1))}" for c in self.clusters}
+        fresh = [c for c in self.clusters if f"{c['kind']}:{int(round(c['watts'], -1))}" not in self._announced]
+        if not fresh or now_ts - self._announced_ts < ANNOUNCE_EVERY_S:
+            return
+        lines = [
+            f"- about {c['watts']} W for {c['minutes']:.0f} minutes, {c['count']} times"
+            f" (about {c['kwh_per_day']} kWh a day). {c['hint']}."
+            for c in fresh[:5]
+        ]
+        persistent_notification.async_create(
+            self.hass,
+            "Load Detective found recurring loads it can't name yet:\n\n" + "\n".join(lines)
+            + "\n\nIf you know what one is, give it a name and it gets its own power and energy "
+            "sensors. Call `load_detective.name_load` with its watts and a name, for example "
+            "`watts: " + str(fresh[0]["watts"]) + "`, `name: Beer fridge`.",
+            title="Load Detective: unnamed loads",
+            notification_id=f"{DOMAIN}_unknown",
+        )
+        self._announced |= ids
+        self._announced_ts = now_ts
+        self._save()
+
+    async def _async_discover(self, start_ts: float, end_ts: float, change_ts: list[float]) -> None:
+        """Look for new pulses between start_ts and end_ts and refresh the unnamed-loads list."""
+        if self._discovering or end_ts <= start_ts + 60:
+            return
+        self._discovering = True
+        try:
+            now_ts = time.time()
+            new = await self.hass.async_add_executor_job(
+                _discovery_job, list(self.samples), start_ts, end_ts, now_ts, change_ts, self.settings,
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Load Detective discovery failed")
+            return
+        finally:
+            self._discovering = False
+        if self.stopped:
+            return
+        self.pulses = merge_pulses(self.pulses, new, now_ts)
+        self.discovered_until = end_ts
+        if self.discovery_since is None:
+            self.discovery_since = start_ts
+        self._rebuild_clusters()
+        self._announce(now_ts)
+        self._save()
+        for cb in self._listeners:
+            cb()
 
     def _update_oil(self) -> None:
         """Recompute the oil rate and the since-delivery figures."""
@@ -842,7 +1035,7 @@ class LoadDetective:
                 times, values, out, events, dev_power, steps, boiler_on,
             ) = await self.hass.async_add_executor_job(
                 _run_job, list(self.samples), now_ts, self.settings,
-                intervals, kw_by_key, ready, all_ts, boiler_ivs,
+                intervals, kw_by_key, ready, all_ts, boiler_ivs, self.named_specs(),
             )
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Load Detective classification failed")
@@ -869,7 +1062,7 @@ class LoadDetective:
             self.current[k] = out[k][last] if last >= 0 else None
         self.device_now = {
             key: (dev_power[key][last] if key in dev_power and last >= 0 else 0.0)
-            for key in self.models
+            for key in (*self.models, *self.named)
         }
 
         self.events = [
@@ -893,7 +1086,7 @@ class LoadDetective:
                 self._settled_ts = settle_ts
             elif settle_ts > self._settled_ts:
                 deltas = {k: 0.0 for k in LABELS}
-                for key in self.models:
+                for key in (*self.models, *self.named):
                     deltas[key] = 0.0
                 for i in range(settle_idx + 1):
                     if times[i] <= self._settled_ts:
@@ -932,6 +1125,12 @@ class LoadDetective:
         for cb in self._listeners:
             cb()
 
+        # Every few minutes, look at what has settled for loads nobody has named.
+        if now_ts - self._last_discovery >= DISCOVER_EVERY_S and not self._discovering:
+            self._last_discovery = now_ts
+            start = self.discovered_until or self.samples[0][0]
+            self.hass.async_create_task(self._async_discover(start, now_ts - 900, sorted(all_ts)))
+
     # -- read helpers for entities ----------------------------------------
 
     def power_for(self, target: str) -> float | None:
@@ -958,7 +1157,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     entry.runtime_data = detective  # read by diagnostics.py
     ctx = (detective, entry.entry_id, title)
 
-    entities: list[SensorEntity] = [ActivitySensor(*ctx), LearnedDevicesSensor(*ctx)]
+    entities: list[SensorEntity] = [
+        ActivitySensor(*ctx), LearnedDevicesSensor(*ctx), UnknownLoadsSensor(*ctx),
+    ]
     for label in LABELS:
         name = LABEL_NAMES[label]
         entities.append(PowerSensor(*ctx, label, name, _ICONS.get(label)))
@@ -969,6 +1170,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             icon = _domain_icon(eid, key)
             entities.append(PowerSensor(*ctx, key, name, icon, watched=True))
             entities.append(EnergySensor(*ctx, key, name, icon, watched=True))
+    for key, info in detective.named.items():
+        entities.append(PowerSensor(*ctx, key, info["name"], "mdi:flash-outline"))
+        entities.append(EnergySensor(*ctx, key, info["name"], "mdi:flash-outline"))
     for domain in detective.group_domains:
         target = f"group:{domain}"
         name = f"All {GROUP_DOMAINS.get(domain, domain).lower()}"
@@ -1202,6 +1406,35 @@ _DOMAIN_ICONS = {
     "humidifier": "mdi:air-humidifier",
     "climate": "mdi:thermostat",
 }
+
+
+class UnknownLoadsSensor(_Base):
+    """Recurring loads Load Detective has noticed but that have no name yet."""
+
+    _attr_icon = "mdi:help-network-outline"
+    _attr_native_unit_of_measurement = "loads"
+
+    def __init__(self, detective, entry_id, title) -> None:
+        super().__init__(detective, entry_id, title)
+        self._attr_name = f"{title} unknown loads"
+        self._attr_unique_id = f"{self._uid_base}_unknown_loads"
+        self.entity_id = f"sensor.{object_id(title, 'unknown_loads')}"
+
+    async def async_added_to_hass(self) -> None:
+        self._update()
+        self._d.add_listener(self._update)
+
+    @callback
+    def _update(self) -> None:
+        clusters = self._d.clusters
+        self._attr_native_value = len(clusters)
+        self._attr_extra_state_attributes = {
+            "loads": clusters[:10],
+            "named": [
+                {"name": v["name"], "watts": int(round(v["kw"] * 1000))} for v in self._d.named.values()
+            ],
+        }
+        self.async_write_ha_state()
 
 
 def _domain_icon(eid: str, key: str) -> str:

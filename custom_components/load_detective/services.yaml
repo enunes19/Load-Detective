@@ -22,3 +22,33 @@ teach_appliance:
       required: false
       selector:
         text:
+
+name_load:
+  fields:
+    watts:
+      required: true
+      selector:
+        number:
+          min: 20
+          max: 20000
+          unit_of_measurement: W
+          mode: box
+    name:
+      required: true
+      selector:
+        text:
+    entry_id:
+      required: false
+      selector:
+        text:
+
+remove_named_load:
+  fields:
+    name:
+      required: true
+      selector:
+        text:
+    entry_id:
+      required: false
+      selector:
+        text:

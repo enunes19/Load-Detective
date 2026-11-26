@@ -288,11 +288,11 @@ class ServiceFilesTests(unittest.TestCase):
             t = json.load(f)
         with open(os.path.join(PKG, "services.yaml")) as f:
             yaml_text = f.read()
-        self.assertIn("teach_appliance", t["services"])
-        self.assertIn("teach_appliance:", yaml_text)
-        fields = set(t["services"]["teach_appliance"]["fields"])
-        for field in fields:
-            self.assertIn(f"    {field}:", yaml_text)
+        for service in ("teach_appliance", "name_load", "remove_named_load"):
+            self.assertIn(service, t["services"])
+            self.assertIn(f"\n{service}:" if service != "teach_appliance" else "teach_appliance:", yaml_text)
+            for field in t["services"][service]["fields"]:
+                self.assertIn(f"    {field}:", yaml_text)
         for key in C.TEACHABLE:
             self.assertIn(f"value: {key}", yaml_text)
         for err in ("source_unavailable", "source_bad_unit"):

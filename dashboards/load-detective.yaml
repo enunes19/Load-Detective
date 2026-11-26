@@ -150,6 +150,21 @@ views:
           No watched devices yet. Add some under Configure on the Load Detective integration.
           {% endif %}
       - type: markdown
+        title: Unknown recurring loads
+        content: >-
+          {% set u = state_attr('sensor.load_detective_unknown_loads', 'loads') %}
+          {% if u %}
+          | Size | Runs for | Times seen | kWh per day | What it might be |
+          |---|---|---|---|---|
+          {% for c in u %}
+          | {{ c.watts }} W | {{ c.minutes | round(0) }} min | {{ c.count }} | {{ c.kwh_per_day }} | {{ c.hint }} |
+          {% endfor %}
+
+          *If you know what one is, name it: Developer tools > Actions > **Load Detective: Name an unknown load**, with its watts and a name. It then gets its own power and energy sensors.*
+          {% else %}
+          Nothing unexplained is repeating yet. Recurring loads show up here after a day or two (cycling ones like a refrigerator) or a few days (daily ones like a dishwasher).
+          {% endif %}
+      - type: markdown
         title: Teach it
         content: >-
           If your dryer or water heater isn't recognised, run it, then press the

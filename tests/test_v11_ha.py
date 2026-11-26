@@ -203,5 +203,209 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(self.hass.config_entries.updates, [])
 
 
+def _fridge_house(hours=7, base=0.45, kw=0.14, seed=5):
+    """Whole-home samples (ts, kW) every 30 s ending now: noise plus a cycling 0.14 kW motor."""
+    import random
+
+    rng = random.Random(seed)
+    n = hours * 120
+    now = time.time()
+    on = [False] * n
+    i = 10
+    while i < n:
+        a, b = rng.randrange(16, 30) * 2, rng.randrange(24, 50) * 2
+        for k in range(i, min(n, i + a)):
+            on[k] = True
+        i += a + b
+    return [(now - (n - k) * 30, base + rng.uniform(-0.05, 0.05) + (kw if on[k] else 0.0)) for k in range(n)], on
+
+
+@unittest.skipIf(INSTALLED is None, "real Home Assistant present; stub tests skipped")
+class RecurringLoadTests(unittest.TestCase):
+    def setUp(self):
+        self.rec, load = INSTALLED
+        self.rec.reset()
+        ha_stub.Store.DISK.clear()
+        self.sensor = load("sensor")
+        self.init = load("__init__")
+        self.classifier = load("classifier")
+        self.hass = ha_stub.Hass()
+        self.config = {"source": "sensor.home_load", "devices": ["fan.a"]}
+
+    def detective(self, **extra):
+        return self.sensor.LoadDetective(self.hass, {**self.config, **extra}, "e1", "Load Detective")
+
+    def test_a_named_load_is_credited_and_leaves_other(self):
+        samples, on = _fridge_house()
+        now = samples[-1][0]
+        s = self.sensor
+        plain = s._run_job(samples, now, self.classifier.Settings(), {}, {}, [], [], None, [])
+        named = s._run_job(
+            samples, now, self.classifier.Settings(), {}, {}, [], [], None, [("named:fridge", 0.14, 3600.0)]
+        )
+        times, values, out_plain = plain[0], plain[1], plain[2]
+        out_named, dev_power = named[2], named[4]
+        self.assertIn("named:fridge", dev_power)
+        credited = sum(dev_power["named:fridge"]) * 30 / 3600
+        truth = sum(on[-len(times):]) * 0.14 * 30 / 3600
+        self.assertAlmostEqual(credited, truth, delta=truth * 0.25)
+        # the fridge's energy was sitting in Other (below the burst threshold); it moves out
+        other_before = sum(out_plain["other"])
+        other_after = sum(out_named["other"])
+        self.assertLess(other_after, other_before)
+
+    def test_discovery_finds_the_fridge_but_not_what_the_rules_explain(self):
+        samples, _on = _fridge_house(hours=12)
+        now = samples[-1][0]
+        new = self.sensor._discovery_job(
+            samples, samples[0][0], now - 900, now, [], self.classifier.Settings()
+        )
+        self.assertGreater(len(new), 5)
+        self.assertTrue(all(0.08 < kw < 0.22 for _a, _b, kw in new))
+        # a watched device switching at the same moment explains the pulse
+        starts = [a for a, _b, _k in new]
+        none_left = self.sensor._discovery_job(
+            samples, samples[0][0], now - 900, now, [t for p in new for t in p[:2]], self.classifier.Settings()
+        )
+        self.assertEqual(none_left, [])
+        self.assertTrue(starts)
+
+    def test_dryer_pulses_are_skipped_but_a_dishwasher_is_kept(self):
+        import random
+
+        from test_v11 import _dryer
+
+        rng = random.Random(2)
+        n = 8 * 120
+        v = _dryer(rng, 5.2, 2.6, 45, n=n, start=300)  # dryer in hour 2.5
+        for k in range(700, 790):  # dishwasher-sized load, 45 minutes
+            v[k] += 1.1
+        now = time.time()
+        samples = [(now - (n - k) * 30, x) for k, x in enumerate(v)]
+        new = self.sensor._discovery_job(samples, samples[0][0], now - 900, now, [], self.classifier.Settings())
+        dryer_start, dryer_end = samples[300][0], samples[300 + 90][0]
+        self.assertFalse([p for p in new if p[0] < dryer_end and p[1] > dryer_start])
+        self.assertTrue([p for p in new if abs(p[2] - 1.1) < 0.2])
+
+    def test_live_discovery_updates_clusters_and_announces_once(self):
+        d = self.detective()
+        samples, _on = _fridge_house(hours=12)
+        d.samples.extend(samples)
+        d.started = True
+        now = time.time()
+        run(d._async_discover(samples[0][0], now - 900, []))
+        # a few hours is not yet "around the clock", so recurring needs days; use a week of pulses
+        self.assertGreater(len(d.pulses), 5)
+        base = d.pulses[0][0]
+        d.pulses = [(a + k * 86400 - 6 * 86400, b + k * 86400 - 6 * 86400, c) for k in range(7) for a, b, c in d.pulses]
+        d.discovery_since, d.discovered_until = now - 7 * 86400, now
+        d._rebuild_clusters()
+        self.assertEqual(len(d.clusters), 1)
+        self.assertEqual(d.clusters[0]["kind"], "cycling")
+        d._announce(now)
+        self.assertEqual(self.rec.notes[-1]["id"], "load_detective_unknown")
+        self.assertIn("W", self.rec.notes[-1]["message"])
+        count = len(self.rec.notes)
+        d._announce(now + 60)
+        self.assertEqual(len(self.rec.notes), count)  # not repeated
+
+    def test_pulses_and_progress_survive_a_restart(self):
+        d = self.detective()
+        d.pulses = [(1000.0, 2000.0, 0.14), (3000.0, 4000.0, 0.15)]
+        d.discovered_until, d.discovery_since = 5000.0, 100.0
+        d._announced, d._announced_ts = {"cycling:140"}, 77.0
+        d._save()
+        d._store.flush()
+        d2 = self.detective()
+        d2._restore(run(d2._store.async_load()))
+        self.assertEqual(d2.pulses, d.pulses)
+        self.assertEqual((d2.discovered_until, d2.discovery_since), (5000.0, 100.0))
+        self.assertEqual((d2._announced, d2._announced_ts), ({"cycling:140"}, 77.0))
+
+    def test_damaged_discovery_data_is_ignored(self):
+        d = self.detective()
+        d._restore({"discovery": {"pulses": [[1, 2], "x", [5, 3, 0.1], [1, 2, "a"], [1, 9, 0.2]], "until": "x"}})
+        self.assertEqual(d.pulses, [(1.0, 9.0, 0.2)])
+        self.assertIsNone(d.discovered_until)
+        d._restore({"discovery": 5})
+
+    def test_named_loads_come_from_settings_and_bad_entries_are_skipped(self):
+        d = self.detective(named_loads=[
+            {"name": "Beer fridge", "kw": 0.14, "minutes": 22},
+            {"name": "", "kw": 0.2}, {"name": "x", "kw": "a"}, {"kw": 1}, "junk",
+            {"name": "beer  fridge", "kw": 0.3},
+        ])
+        self.assertEqual(list(d.named), ["named:beer_fridge"])
+        spec = d.named_specs()[0]
+        self.assertEqual((spec[0], spec[1]), ("named:beer_fridge", 0.14))
+
+    def test_named_load_sensors_and_unknown_sensor(self):
+        s = self.sensor
+        d = self.detective(named_loads=[{"name": "Beer fridge", "kw": 0.14, "minutes": 22}])
+        ctx = (d, "e1", "Load Detective")
+        power = s.PowerSensor(*ctx, "named:beer_fridge", "Beer fridge", "mdi:flash-outline")
+        self.assertEqual(power.entity_id, "sensor.load_detective_beer_fridge_power")
+        self.assertEqual(power._attr_name, "Beer fridge power")
+        unknown = s.UnknownLoadsSensor(*ctx)
+        unknown.async_write_ha_state = lambda: None
+        d.clusters = [{"watts": 900, "kw": 0.9}]
+        unknown._update()
+        self.assertEqual(unknown._attr_native_value, 1)
+        self.assertEqual(unknown._attr_extra_state_attributes["named"], [{"name": "Beer fridge", "watts": 140}])
+
+    # --- services ----------------------------------------------------------------------
+
+    def _setup(self, clusters):
+        entry = ha_stub.Entry(self.config, {})
+        self.hass.config_entries.entries.append(entry)
+        run(self.init.async_setup(self.hass, {}))
+        entry.runtime_data = self.detective()
+        entry.runtime_data.clusters = clusters
+        return entry
+
+    def _call(self, service, **data):
+        handler = self.hass.services.handlers[("load_detective", service)]
+        return run(handler(types.SimpleNamespace(data=data)))
+
+    CLUSTERS = [
+        {"watts": 140, "kw": 0.14, "minutes": 22.0, "count": 150, "kind": "cycling"},
+        {"watts": 1100, "kw": 1.1, "minutes": 45.0, "count": 7, "kind": "recurring"},
+    ]
+
+    def test_naming_a_load_saves_it_with_the_clusters_own_size(self):
+        entry = self._setup(self.CLUSTERS)
+        result = self._call("name_load", watts=150, name="Beer fridge")
+        saved = self.hass.config_entries.updates[-1]["options"]["named_loads"]
+        self.assertEqual(saved, [{"name": "Beer fridge", "kw": 0.14, "minutes": 22.0}])
+        self.assertEqual(result["watts"], 140)
+        self.assertEqual(self.rec.notes[-1]["id"], "load_detective_named")
+        # naming a second one keeps the first
+        self._call("name_load", watts=1100, name="Dishwasher")
+        saved = self.hass.config_entries.updates[-1]["options"]["named_loads"]
+        self.assertEqual([x["name"] for x in saved], ["Beer fridge", "Dishwasher"])
+        self.assertIs(entry.options["named_loads"], saved)
+
+    def test_naming_errors_are_readable(self):
+        self._setup(self.CLUSTERS)
+        err = ha_stub.ServiceValidationError
+        with self.assertRaises(err) as ctx:
+            self._call("name_load", watts=500, name="Mystery")
+        self.assertIn("140 W, 1100 W", str(ctx.exception))
+        with self.assertRaises(err):
+            self._call("name_load", watts=140, name="!!!")
+        self._call("name_load", watts=140, name="Beer fridge")
+        with self.assertRaises(err):
+            self._call("name_load", watts=1100, name="beer  FRIDGE")
+        self.assertEqual(len(self.hass.config_entries.updates), 1)
+
+    def test_removing_a_named_load(self):
+        self._setup(self.CLUSTERS)
+        self._call("name_load", watts=140, name="Beer fridge")
+        self._call("remove_named_load", name="beer fridge")
+        self.assertEqual(self.hass.config_entries.updates[-1]["options"]["named_loads"], [])
+        with self.assertRaises(ha_stub.ServiceValidationError):
+            self._call("remove_named_load", name="beer fridge")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -306,6 +306,48 @@ the dryer rule is only ever loosened, and every value stays inside the ranges
 of the Configure screen, where you can see or undo it. If it can't find a
 clear cycle, it says why. Energy already counted isn't revised.
 
+## Unknown recurring loads: refrigerators, pumps, dishwashers
+
+Load Detective also looks for loads nobody told it about. It watches for
+**pulses**: the home load steps up by some amount, then steps back down by about
+the same amount a few minutes to a few hours later. Pulses of about the same
+size are grouped. A group that keeps coming back is reported on the **Unknown
+loads** sensor (and the dashboard's Devices view), with its size, how long it
+runs, how often, and a rough kWh per day:
+
+- **Cycling** loads run around the clock, like a refrigerator, freezer, sump or
+  well pump. They show up after about a day.
+- **Recurring** loads come back day after day, like a dishwasher, a washer or a
+  charger. They show up after a few days.
+
+It looks back over your last few days of history when it starts, so you don't
+begin from zero. When something new turns up you get one notification (at most
+every 12 hours).
+
+**Name it** and it gets its own power and energy sensors, and its energy comes
+out of Other. In Developer tools > Actions, call:
+
+```yaml
+action: load_detective.name_load
+data:
+  watts: 140        # the size shown in the list; the closest match is used
+  name: Beer fridge
+```
+
+`load_detective.remove_named_load` undoes it. Energy counted before you named
+it isn't revised.
+
+Honest limits:
+
+- Steps smaller than about 90 W are lost in the sensor's wobble, so very small
+  loads can't be found. Two loads of nearly the same size are treated as one.
+- It finds loads that switch on and off. A load that is always on stays in
+  **Always on**.
+- The 4.4 kW water heater element and the dryer are left to their own rules.
+- It has been tested on simulated data, not yet on real fridge data. If it
+  finds nothing, or finds something odd, download diagnostics (the file lists
+  what it found) and open an issue.
+
 ## Troubleshooting and diagnostics
 
 Load Detective says so in **Settings → System → Repairs** when something can't
