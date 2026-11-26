@@ -31,8 +31,8 @@ class HarnessTests(unittest.TestCase):
         self.hass = ha_stub.Hass()
         self.config = {"source": "sensor.home_load", "devices": ["climate.upstairs", "fan.a"]}
 
-    def detective(self):
-        return self.sensor.LoadDetective(self.hass, self.config, "e1", "Load Detective")
+    def detective(self, **extra):
+        return self.sensor.LoadDetective(self.hass, {**self.config, **extra}, "e1", "Load Detective")
 
     def test_learned_wattage_survives_a_restart(self):
         d = self.detective()
@@ -109,6 +109,74 @@ class HarnessTests(unittest.TestCase):
         for bad in ("light.a: x9", "light.a: 6 x", "light.a: 0 x 9", "light.a: -5", "light.a"):
             with self.assertRaises(ValueError, msg=bad):
                 parse(bad)
+
+    def test_non_electric_appliances_switch_rules_off_and_hide_their_sensors(self):
+        s = self.sensor
+        d = self.detective(electric_appliances=["water_heater"])  # dryer is gas
+        self.assertFalse(d.settings.dryer_enabled)
+        self.assertTrue(d.settings.wh_enabled)
+        self.assertEqual(d.disabled_labels, {self.classifier.DRYER})
+        dryer = s.PowerSensor(d, "e1", "Load Detective", self.classifier.DRYER, "Dryer", "mdi:x")
+        heater = s.PowerSensor(d, "e1", "Load Detective", self.classifier.WATER_HEATER, "Water", "mdi:x")
+        self.assertFalse(dryer._attr_entity_registry_visible_default)
+        self.assertNotEqual(getattr(heater, "_attr_entity_registry_visible_default", True), False)
+
+    def test_older_installs_keep_both_rules_on(self):
+        d = self.detective()
+        self.assertTrue(d.settings.dryer_enabled and d.settings.wh_enabled)
+        self.assertEqual(d.disabled_labels, set())
+
+    def test_teaching_a_rule_that_is_off_explains_why(self):
+        d = self.detective(electric_appliances=[])
+        with self.assertRaises(ValueError) as ctx:
+            run(d.async_teach("dryer", 90))
+        self.assertIn("isn't electric", str(ctx.exception))
+
+    def test_oil_in_litres(self):
+        s = self.sensor
+        d = self.detective(oil_unit="L", boiler_zones=["climate.z1"])
+        ctx = (d, "e1", "Load Detective")
+        rate = s.OilSensor(*ctx, "rate", "Boiler oil per heating hour")
+        self.assertEqual(rate._attr_native_unit_of_measurement, "L/h")
+        d.oil = {"rate": 1.0, "calibrated_rate": 0.5}
+        rate.async_write_ha_state = lambda: None
+        rate._update()
+        self.assertAlmostEqual(rate._attr_native_value, 3.785, places=3)
+        used = s.OilSensor(*ctx, "used_since_delivery", "Boiler oil since delivery")
+        self.assertEqual(used._attr_suggested_unit_of_measurement, "LITERS")
+        gallons = self.detective(boiler_zones=["climate.z1"])
+        self.assertEqual(s.OilSensor(*(gallons, "e1", "Load Detective"), "rate", "x")._attr_native_unit_of_measurement, "gal/h")
+
+    def test_setup_form_stores_oil_in_gallons_and_shows_it_in_the_chosen_unit(self):
+        flow = INSTALLED[1]("config_flow")
+        form = {
+            "oil_unit": "L", "oil_deliveries_text": "2026-11-03: 378.5 L", "tank_gallons": 1135.6,
+            "oil_rate": 3.785, "electric_appliances": ["dryer", "bogus"], "thresholds": {},
+        }
+        stored = flow._clean_devices(form)
+        self.assertEqual(stored["oil_unit"], "L")
+        self.assertAlmostEqual(stored["tank_gallons"], 300.0, places=1)
+        self.assertAlmostEqual(stored["oil_rate"], 1.0, places=3)
+        self.assertAlmostEqual(stored["oil_deliveries"][0][1], 100.0, places=1)
+        self.assertEqual(stored["electric_appliances"], ["dryer"])
+        # and back again for display
+        self.assertEqual(flow._deliveries_to_text(stored["oil_deliveries"], flow._per_gallon("L")), "2026-11-03: 378.5")
+        default = flow._clean_devices({"thresholds": {}})
+        self.assertEqual(default["oil_unit"], "gal")
+        self.assertEqual(default["electric_appliances"], ["water_heater", "dryer"])
+
+    def test_negative_source_readings_raise_a_repair_notice(self):
+        d = self.detective()
+        now = time.time()
+        self.hass.states.d["sensor.home_load"] = ha_stub.State("-0.8", unit_of_measurement="kW")
+        d.samples.extend((now - (100 - i) * 30, -0.8 if i % 2 else 1.2) for i in range(100))
+        d._problem_since["e1_source_negative"] = now - 2000  # it has lasted a while
+        d._check_health()
+        self.assertIn("e1_source_negative", d.open_issues)
+        d.samples.clear()
+        d.samples.extend((now - (100 - i) * 30, 1.2) for i in range(100))
+        d._check_health()
+        self.assertNotIn("e1_source_negative", d.open_issues)
 
     # --- services and rename listener --------------------------------------------------
 

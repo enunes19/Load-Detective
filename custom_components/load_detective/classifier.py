@@ -71,6 +71,10 @@ class Settings:
     toaster_max_minutes: float = 20.0
     morning_start_hour: int = 5
     morning_end_hour: int = 10
+    # Appliances that aren't electric (a gas dryer, a gas water heater) can't be found
+    # from the power signal, so their rules can be switched off.
+    wh_enabled: bool = True
+    dryer_enabled: bool = True
     # Always-on baseline
     baseline_hours: float = 3.0
     baseline_percentile: float = 0.05
@@ -332,7 +336,7 @@ def classify(p, hours, s: Settings | None = None, known=None):
     start = 0
     step = 0.0
     floor_ref = 0.0
-    while i < n:
+    while s.wh_enabled and i < n:
         v = pv[i]
         if v is None:
             if on:
@@ -392,7 +396,12 @@ def classify(p, hours, s: Settings | None = None, known=None):
     # --- Dryer: long runs of big on/off swings.
     edge = [0] * n
     for i in range(1, n):
-        if r[i] is not None and r[i - 1] is not None and abs(r[i] - r[i - 1]) >= s.dryer_edge_kw:
+        if (
+            s.dryer_enabled
+            and r[i] is not None
+            and r[i - 1] is not None
+            and abs(r[i] - r[i - 1]) >= s.dryer_edge_kw
+        ):
             edge[i] = 1
     pref = [0] * (n + 1)
     for i in range(n):

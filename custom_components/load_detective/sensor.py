@@ -12,6 +12,7 @@ next before they are sure.
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 import time
 from collections import deque
@@ -72,6 +73,7 @@ from .classifier import (
 from .boiler import (
     BOILER_ID,
     KWH_PER_GALLON,
+    LITRES_PER_GALLON,
     add_hours,
     calibrate,
     merge_zones,
@@ -87,8 +89,10 @@ from .const import (
     DEFAULT_BOILER_NAME,
     CONF_EXCLUDE,
     CONF_GROUPS,
+    CONF_ELECTRIC,
     CONF_LEARN_DAYS,
     CONF_NAMED_LOADS,
+    CONF_OIL_UNIT,
     CONF_SOURCE,
     CONF_THRESHOLDS,
     CONF_WATTS,
@@ -397,7 +401,20 @@ class LoadDetective:
         self.title = title
         self.source: str = config[CONF_SOURCE]
         self.thresholds: dict = dict(config.get(CONF_THRESHOLDS, {}))
-        self.settings = settings_from_overrides(self.thresholds)
+        electric = config.get(CONF_ELECTRIC)
+        if electric is None:  # saved before this option existed: assume both are electric
+            electric = ["water_heater", "dryer"]
+        self.settings = dataclasses.replace(
+            settings_from_overrides(self.thresholds),
+            wh_enabled="water_heater" in electric,
+            dryer_enabled="dryer" in electric,
+        )
+        self.disabled_labels = {
+            label
+            for label, key in ((WATER_HEATER, "water_heater"), (DRYER, "dryer"))
+            if key not in electric
+        }
+        self.oil_unit = "L" if config.get(CONF_OIL_UNIT) == "L" else "gal"
         # Repairs notices currently shown, and when each problem was first seen.
         self._issues: set[str] = set()
         self._problem_since: dict[str, float] = {}
@@ -587,6 +604,15 @@ class LoadDetective:
         src = self.hass.states.get(self.source)
         down = src is None or src.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, "")
         self._set_issue("source_unavailable", down, {"entity": self.source})
+        # A whole-home load is never below zero. Net grid sensors (import minus export)
+        # are, whenever solar is exporting: Load Detective would see garbage.
+        recent = [kw for ts, kw in self.samples if ts >= time.time() - 2 * 3600]
+        negative = sum(1 for kw in recent if kw < -0.05)
+        self._set_issue(
+            "source_negative",
+            len(recent) >= 20 and negative / len(recent) >= 0.03,
+            {"entity": self.source},
+        )
         unit = None if down else src.attributes.get("unit_of_measurement")
         self._set_issue(
             "source_bad_unit",
@@ -993,6 +1019,12 @@ class LoadDetective:
         Returns {"changed": bool, "overrides": {...}, "found": {...}, "label": "..."}.
         Raises ValueError with a message for the user when it can't be done.
         """
+        label = TEACHABLE.get(appliance)
+        if label in self.disabled_labels:
+            raise ValueError(
+                f"You said your {appliance.replace('_', ' ')} isn't electric, so its rule is off. "
+                "Turn it back on under Configure (Which of these are electric?) to teach it."
+            )
         now_ts = time.time()
         result = await self.hass.async_add_executor_job(
             _teach_job, list(self.samples), now_ts, minutes, appliance, self.thresholds
@@ -1187,7 +1219,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             TotalSensor(*ctx, "boiler:hours", f"{bname} heating hours", "mdi:timer-outline",
                         UnitOfTime.HOURS, SensorDeviceClass.DURATION),
             TotalSensor(*ctx, "boiler:oil", f"{bname} oil used", "mdi:oil",
-                        UnitOfVolume.GALLONS, SensorDeviceClass.VOLUME),
+                        UnitOfVolume.GALLONS, SensorDeviceClass.VOLUME,
+                        suggested_unit=UnitOfVolume.LITERS if detective.oil_unit == "L" else None),
             TotalSensor(*ctx, "boiler:oil_kwh", f"{bname} oil energy", "mdi:fire",
                         UnitOfEnergy.KILO_WATT_HOUR, SensorDeviceClass.ENERGY),
             OilSensor(*ctx, "used_since_delivery", f"{bname} oil since last delivery"),
@@ -1249,6 +1282,10 @@ class _ApplianceBase(_Base):
         if target == OTHER:
             # Home Assistant already shows what's left as "untracked", so keep the
             # leftovers out of automatically generated dashboards. Still usable.
+            self._attr_entity_registry_visible_default = False
+        elif target in getattr(detective, "disabled_labels", ()):
+            # The home said this appliance isn't electric, so its rule is off and this
+            # would only ever read zero.
             self._attr_entity_registry_visible_default = False
 
     def _refresh_name(self) -> None:
@@ -1453,8 +1490,13 @@ class TotalSensor(_Base, RestoreSensor):
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
     _attr_suggested_display_precision = 1
 
-    def __init__(self, detective, entry_id, title, target, name, icon, unit, device_class) -> None:
+    def __init__(
+        self, detective, entry_id, title, target, name, icon, unit, device_class,
+        suggested_unit=None,
+    ) -> None:
         super().__init__(detective, entry_id, title)
+        if suggested_unit:
+            self._attr_suggested_unit_of_measurement = suggested_unit
         self._target = target
         self._total = 0.0
         self._attr_name = name
@@ -1494,8 +1536,12 @@ class OilSensor(_Base):
         self._attr_name = name
         self._attr_unique_id = f"{self._uid_base}_boiler_oil_{field}"
         self.entity_id = f"sensor.{object_id(title, f'boiler_oil_{field}')}"
+        litres = detective.oil_unit == "L"
+        self._scale = LITRES_PER_GALLON if (field == "rate" and litres) else 1.0
+        if litres and field != "rate":
+            self._attr_suggested_unit_of_measurement = UnitOfVolume.LITERS
         if field == "rate":
-            self._attr_native_unit_of_measurement = "gal/h"
+            self._attr_native_unit_of_measurement = "L/h" if litres else "gal/h"
             self._attr_icon = "mdi:speedometer"
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
             self._attr_suggested_display_precision = 2
@@ -1507,6 +1553,7 @@ class OilSensor(_Base):
             self._attr_suggested_display_precision = 0
         else:
             self._attr_native_unit_of_measurement = UnitOfVolume.GALLONS
+            self._attr_device_class = SensorDeviceClass.VOLUME
             self._attr_state_class = SensorStateClass.MEASUREMENT
             self._attr_icon = "mdi:oil"
             self._attr_suggested_display_precision = 1
@@ -1518,7 +1565,7 @@ class OilSensor(_Base):
     def _update(self) -> None:
         oil = self._d.oil
         val = oil.get(self._field)
-        self._attr_native_value = None if val is None else round(val, 3)
+        self._attr_native_value = None if val is None else round(val * self._scale, 3)
         attrs = {
             "last_delivery": oil.get("last_delivery"),
             "tracking_since": oil.get("tracking_since"),
@@ -1527,7 +1574,7 @@ class OilSensor(_Base):
             attrs.update(
                 source=oil.get("source"),
                 learned_from_deliveries=(
-                    round(oil["calibrated_rate"], 3) if oil.get("calibrated_rate") else None
+                    round(oil["calibrated_rate"] * self._scale, 3) if oil.get("calibrated_rate") else None
                 ),
                 delivery_periods=oil.get("periods"),
             )

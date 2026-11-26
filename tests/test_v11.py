@@ -153,6 +153,62 @@ class SetupSuggestionTests(unittest.TestCase):
         self.assertEqual(S.suggest_devices(found), ["climate.den", "climate.upstairs", "humidifier.dehumidifier"])
 
 
+class DifferentHomesTests(unittest.TestCase):
+    def test_a_net_grid_sensor_is_refused(self):
+        self.assertEqual(S.source_problem("-1200", "W"), "source_negative")
+        self.assertIsNone(S.source_problem("0", "W"))
+        self.assertIsNone(S.source_problem("0.0", "kW"))
+
+    def test_a_negative_sensor_is_never_suggested(self):
+        cands = [
+            ("sensor.grid_power", "Grid power", "W", "-900"),
+            ("sensor.house_load_power", "House load power", "W", "800"),
+        ]
+        self.assertEqual(S.rank_power_sensors(cands), ["sensor.house_load_power"])
+
+    def _gas_house(self, rng):
+        """A dryer with an electric 5 kW heater and a water heater step: used to test the switches."""
+        return _dryer(rng, 5.2, 2.6, 45), _heater(rng, 4.4, 40)
+
+    def test_rules_can_be_switched_off_for_gas_appliances(self):
+        import dataclasses
+
+        rng = random.Random(11)
+        dryer_run, heater_run = self._gas_house(rng)
+        hours = [12] * 240
+        for values, label, flag in (
+            (dryer_run, C.DRYER, "dryer_enabled"),
+            (heater_run, C.WATER_HEATER, "wh_enabled"),
+        ):
+            on = C.Settings()
+            off = dataclasses.replace(on, **{flag: False})
+            _o, events = C.classify(values, hours, on)
+            self.assertIn(label, [e["label"] for e in events], label)
+            _o, events = C.classify(values, hours, off)
+            self.assertNotIn(label, [e["label"] for e in events], label)
+
+    def test_switching_one_rule_off_leaves_the_other_working(self):
+        import dataclasses
+
+        rng = random.Random(12)
+        dryer_run, heater_run = self._gas_house(rng)
+        hours = [12] * 240
+        s = dataclasses.replace(C.Settings(), dryer_enabled=False)
+        _o, events = C.classify(heater_run, hours, s)
+        self.assertIn(C.WATER_HEATER, [e["label"] for e in events])
+
+    def test_oil_amounts_in_litres(self):
+        B = pkg_module("boiler")
+        per = B.LITRES_PER_GALLON
+        got = B.parse_deliveries("2026-11-03: 540 L\n2026-10-01: 378.5 litres\n# note\n2026-09-01: 100", per)
+        gallons = [round(g, 2) for _d, g in got]
+        self.assertEqual(gallons, [round(100 / per, 2), round(378.5 / per, 2), round(540 / per, 2)])
+        # gallons still work the old way
+        self.assertEqual(B.parse_deliveries("2026-11-03: 142.5 gal")[0][1], 142.5)
+        with self.assertRaises(ValueError):
+            B.parse_deliveries("2026-11-03: -5 L", per)
+
+
 class RenameTests(unittest.TestCase):
     DATA = {"source": "sensor.home_load"}
     OPTIONS = {

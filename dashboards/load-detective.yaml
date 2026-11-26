@@ -13,7 +13,8 @@
 # sensor.dryer and so on; find and replace those IDs in this file (or rename the
 # sensors in Home Assistant).
 #
-# No oil or gas boiler? Delete the "Boiler" view at the bottom.
+# Have an oil or gas boiler set up under Boiler zones? Add load-detective-boiler.yaml
+# as a second dashboard (or paste its view in after the last one here).
 
 title: Load Detective
 views:
@@ -190,52 +191,3 @@ views:
               data:
                 appliance: water_heater
                 minutes: 90
-
-  # ------------------------------------------------------------- BOILER
-  # Delete this whole view if you did not set up Boiler zones.
-  - title: Boiler
-    path: boiler
-    icon: mdi:water-boiler
-    cards:
-      - type: entities
-        title: Oil
-        entities:
-          - entity: sensor.load_detective_boiler_oil_remaining
-            name: Oil remaining
-          - entity: sensor.load_detective_boiler_oil_used_since_delivery
-            name: Burned since last delivery
-          - entity: sensor.load_detective_boiler_oil
-            name: Total oil burned (tracked)
-          - entity: sensor.load_detective_boiler_hours
-            name: Total heating hours
-          - entity: sensor.load_detective_boiler_oil_rate
-            name: Gallons per heating hour
-
-      - type: statistics-graph
-        title: Heating hours per day
-        chart_type: bar
-        period: day
-        days_to_show: 30
-        stat_types:
-          - change
-        entities:
-          - entity: sensor.load_detective_boiler_hours
-            name: Heating hours
-
-      - type: statistics-graph
-        title: Oil burned per day (gallons)
-        chart_type: bar
-        period: day
-        days_to_show: 30
-        stat_types:
-          - change
-        entities:
-          - entity: sensor.load_detective_boiler_oil
-            name: Gallons
-
-      - type: history-graph
-        title: Boiler electricity (kW)
-        hours_to_show: 24
-        entities:
-          - entity: sensor.load_detective_boiler_power
-            name: Boiler

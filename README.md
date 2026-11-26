@@ -99,6 +99,46 @@ If you installed before these IDs were introduced, your existing sensors keep
 the IDs they had (for example `sensor.dryer`). Rename them in the entity
 settings, or remove and re-add the integration to get the new ones.
 
+## Different kinds of home
+
+Load Detective was built on one house (electric water heater and dryer, solar
+and a Powerwall, an oil boiler). Here is what to change for yours.
+
+**The power sensor must be the home's total use.** For a Powerwall that is the
+home (load) power, not the grid or site power. Net grid power (import minus
+export) goes negative when solar is exporting, which hides what the house is
+using. Setup refuses a sensor that is reading below zero, and a Repairs notice
+appears if an existing one goes negative.
+
+**Gas dryer or gas water heater.** Load Detective finds appliances by how much
+power they draw, so a gas dryer (only the drum motor, about 300 to 500 W) or a
+gas water heater can't be found. On the setup screen, untick them under *Which
+of these are electric?* Their rules turn off, their sensors are hidden, and a
+gas dryer's motor will show up under unknown recurring loads instead.
+
+**Not in the US.** Electric water heaters and dryers draw different amounts on
+230 V (in many countries a heater is about 3 kW, and an electric kettle at 2 to 3
+kW looks like cooking). The defaults suit North American 240 V appliances. Under
+*Detection thresholds* you can change the sizes, or run **Teach it** while the
+appliance is on and Load Detective measures it for you. Wattages in kW or W
+both work.
+
+**No boiler.** Leave Boiler zones empty: no boiler or oil sensors are created.
+Use `dashboards/load-detective.yaml`. A boiler has its own dashboard file,
+`dashboards/load-detective-boiler.yaml`.
+
+**Heating.** Heat pumps, mini-splits, electric baseboard and gas furnaces all
+work through their thermostat or climate entity, as long as it reports
+`hvac_action` (heating, cooling, idle). Thermostats that do are ticked for you
+in setup. Anything else can be added by hand under Devices, or given a known
+wattage.
+
+**Oil in litres.** Choose *Litres* in the oil unit box. Deliveries, tank size
+and rate are then typed in litres, and the oil sensors show litres (Home
+Assistant also lets you change a sensor's unit in its settings). The oil
+estimate is for heating oil. Gas boilers aren't converted to cubic metres or
+therms yet.
+
 ## What to expect in the first week
 
 Right after setup, the appliance rules start working from your last few days
@@ -203,14 +243,15 @@ sensors you want. Skip **Other**: Home Assistant already shows what's left as
 ## Dashboard
 
 [`dashboards/load-detective.yaml`](dashboards/load-detective.yaml) is a ready
-made dashboard with four views: what's running now, daily trends by appliance,
-what has been learned, and the boiler and oil. It uses only built-in cards.
+made dashboard with three views: what's running now, daily trends by appliance,
+and what has been learned (with unknown loads and the Teach it buttons). It uses
+only built-in cards. If you set up Boiler zones, add
+[`dashboards/load-detective-boiler.yaml`](dashboards/load-detective-boiler.yaml)
+the same way as a second dashboard, for oil and heating hours.
 
 1. Settings → Dashboards → Add dashboard → New dashboard from scratch.
 2. Open it, then ⋮ → Raw configuration editor.
 3. Paste the file's contents and save.
-
-No boiler? Delete the **Boiler** view at the bottom of the file.
 
 ## Blueprints
 

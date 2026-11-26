@@ -39,6 +39,8 @@ CONF_BOILER_ZONES = "boiler_zones"
 CONF_BOILER_NAME = "boiler_name"
 CONF_OIL_DELIVERIES = "oil_deliveries"  # list of [iso date, gallons]
 CONF_OIL_RATE = "oil_rate"  # gallons per heating hour; 0 = learn from deliveries
+CONF_OIL_UNIT = "oil_unit"  # "gal" or "L": the unit the user types oil amounts in
+CONF_ELECTRIC = "electric_appliances"  # which of water_heater / dryer are electric
 CONF_NAMED_LOADS = "named_loads"  # [{"name", "kw", "minutes"}] loads the user named
 CONF_TANK_GALLONS = "tank_gallons"  # 0 = unknown
 

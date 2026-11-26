@@ -10,17 +10,19 @@ from homeassistant.core import callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 
-from .boiler import parse_deliveries
+from .boiler import LITRES_PER_GALLON, parse_deliveries
 from .classifier import THRESHOLD_SPECS, Settings, clean_overrides, validate_overrides
 from .const import (
     CONF_BOILER_NAME,
     CONF_BOILER_ZONES,
     CONF_DEVICES,
+    CONF_ELECTRIC,
     CONF_EXCLUDE,
     CONF_GROUPS,
     CONF_LEARN_DAYS,
     CONF_OIL_DELIVERIES,
     CONF_OIL_RATE,
+    CONF_OIL_UNIT,
     CONF_SOURCE,
     CONF_TANK_GALLONS,
     CONF_THRESHOLDS,
@@ -37,6 +39,8 @@ from .suggest import best_power_sensor, source_problem, suggest_devices
 CONF_NAME = "name"
 CONF_WATTS_TEXT = "watts_text"
 CONF_DELIVERIES_TEXT = "oil_deliveries_text"
+ELECTRIC_CHOICES = {"water_heater": "Water heater", "dryer": "Dryer"}
+OIL_UNITS = {"gal": "Gallons", "L": "Litres"}
 
 
 def _watts_to_text(watts: dict[str, float]) -> str:
@@ -71,8 +75,13 @@ def _text_to_watts(text: str) -> dict[str, float]:
     return out
 
 
-def _deliveries_to_text(deliveries) -> str:
-    return "\n".join(f"{d}: {float(g):g}" for d, g in sorted(deliveries))
+def _per_gallon(unit: str | None) -> float:
+    """How many of the chosen oil unit make one gallon."""
+    return LITRES_PER_GALLON if unit == "L" else 1.0
+
+
+def _deliveries_to_text(deliveries, per_gallon: float = 1.0) -> str:
+    return "\n".join(f"{d}: {float(g) * per_gallon:.4g}" for d, g in sorted(deliveries))
 
 
 def _thresholds_schema(current: dict[str, Any]) -> vol.Schema:
@@ -91,13 +100,37 @@ def _thresholds_schema(current: dict[str, Any]) -> vol.Schema:
     return vol.Schema(fields)
 
 
-def _devices_schema(defaults: dict[str, Any]) -> vol.Schema:
+def _devices_schema(defaults: dict[str, Any], in_gallons: bool = True) -> vol.Schema:
+    """The device/boiler form.
+
+    defaults: saved options (oil amounts stored as gallons, in_gallons=True) or the
+    values the user just typed (already in their chosen unit, in_gallons=False).
+    """
+    unit = defaults.get(CONF_OIL_UNIT) or "gal"
+    shown = _per_gallon(unit) if in_gallons else 1.0
+    deliveries_text = (
+        _deliveries_to_text(defaults.get(CONF_OIL_DELIVERIES, []), shown)
+        if in_gallons
+        else defaults.get(CONF_DELIVERIES_TEXT, "")
+    )
     return vol.Schema(
         {
             vol.Optional(
                 CONF_DEVICES, default=defaults.get(CONF_DEVICES, [])
             ): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain=WATCH_DOMAINS, multiple=True)
+            ),
+            vol.Optional(
+                CONF_ELECTRIC, default=defaults.get(CONF_ELECTRIC, list(ELECTRIC_CHOICES))
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        selector.SelectOptionDict(value=k, label=v)
+                        for k, v in ELECTRIC_CHOICES.items()
+                    ],
+                    multiple=True,
+                    mode=selector.SelectSelectorMode.LIST,
+                )
             ),
             vol.Optional(
                 CONF_GROUPS, default=defaults.get(CONF_GROUPS, [])
@@ -116,7 +149,11 @@ def _devices_schema(defaults: dict[str, Any]) -> vol.Schema:
             ): selector.EntitySelector(selector.EntitySelectorConfig(multiple=True)),
             vol.Optional(
                 CONF_WATTS_TEXT,
-                default=_watts_to_text(defaults.get(CONF_WATTS, {})),
+                default=(
+                    _watts_to_text(defaults.get(CONF_WATTS, {}))
+                    if in_gallons
+                    else defaults.get(CONF_WATTS_TEXT, "")
+                ),
             ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
             vol.Optional(
                 CONF_LEARN_DAYS,
@@ -135,24 +172,31 @@ def _devices_schema(defaults: dict[str, Any]) -> vol.Schema:
                 CONF_BOILER_NAME,
                 default=defaults.get(CONF_BOILER_NAME, DEFAULT_BOILER_NAME),
             ): selector.TextSelector(),
-            vol.Optional(
-                CONF_DELIVERIES_TEXT,
-                default=_deliveries_to_text(defaults.get(CONF_OIL_DELIVERIES, [])),
-            ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
-            vol.Optional(
-                CONF_TANK_GALLONS, default=defaults.get(CONF_TANK_GALLONS, 0)
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=0, max=2000, step=1, unit_of_measurement="gal",
-                    mode=selector.NumberSelectorMode.BOX,
+            vol.Optional(CONF_OIL_UNIT, default=unit): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        selector.SelectOptionDict(value=k, label=v) for k, v in OIL_UNITS.items()
+                    ],
+                    mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
             vol.Optional(
-                CONF_OIL_RATE, default=defaults.get(CONF_OIL_RATE, 0)
+                CONF_DELIVERIES_TEXT, default=deliveries_text
+            ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
+            vol.Optional(
+                CONF_TANK_GALLONS,
+                default=round(float(defaults.get(CONF_TANK_GALLONS) or 0) * shown, 1),
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=0, max=5, step=0.01, unit_of_measurement="gal/h",
-                    mode=selector.NumberSelectorMode.BOX,
+                    min=0, max=10000, step=1, mode=selector.NumberSelectorMode.BOX,
+                )
+            ),
+            vol.Optional(
+                CONF_OIL_RATE,
+                default=round(float(defaults.get(CONF_OIL_RATE) or 0) * shown, 3),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=0, max=20, step=0.01, mode=selector.NumberSelectorMode.BOX,
                 )
             ),
             vol.Required(CONF_THRESHOLDS): section(
@@ -173,8 +217,10 @@ class BadThresholds(ValueError):
 
 def _clean_devices(user_input: dict[str, Any]) -> dict[str, Any]:
     """Turn form input into stored options. Raises ValueError on bad input."""
+    unit = user_input.get(CONF_OIL_UNIT) or "gal"
+    per = _per_gallon(unit)
     try:
-        deliveries = parse_deliveries(user_input.get(CONF_DELIVERIES_TEXT, ""))
+        deliveries = parse_deliveries(user_input.get(CONF_DELIVERIES_TEXT, ""), per)
     except ValueError as err:
         raise BadDeliveries(str(err)) from err
     # Only thresholds that differ from the defaults are stored.
@@ -186,8 +232,12 @@ def _clean_devices(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_BOILER_ZONES: list(user_input.get(CONF_BOILER_ZONES, [])),
         CONF_BOILER_NAME: (user_input.get(CONF_BOILER_NAME) or DEFAULT_BOILER_NAME).strip(),
         CONF_OIL_DELIVERIES: [[d.isoformat(), g] for d, g in deliveries],
-        CONF_TANK_GALLONS: float(user_input.get(CONF_TANK_GALLONS) or 0),
-        CONF_OIL_RATE: float(user_input.get(CONF_OIL_RATE) or 0),
+        CONF_OIL_UNIT: unit,
+        CONF_TANK_GALLONS: float(user_input.get(CONF_TANK_GALLONS) or 0) / per,
+        CONF_OIL_RATE: float(user_input.get(CONF_OIL_RATE) or 0) / per,
+        CONF_ELECTRIC: [
+            k for k in user_input.get(CONF_ELECTRIC, list(ELECTRIC_CHOICES)) if k in ELECTRIC_CHOICES
+        ],
         CONF_DEVICES: list(user_input.get(CONF_DEVICES, [])),
         CONF_GROUPS: list(user_input.get(CONF_GROUPS, [])),
         CONF_EXCLUDE: list(user_input.get(CONF_EXCLUDE, [])),
@@ -271,7 +321,7 @@ class LoadDetectiveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             defaults = user_input
         return self.async_show_form(
             step_id="devices",
-            data_schema=_devices_schema(defaults),
+            data_schema=_devices_schema(defaults, in_gallons=False),
             errors=errors,
         )
 
@@ -305,7 +355,8 @@ class LoadDetectiveOptionsFlow(config_entries.OptionsFlow):
                 errors[CONF_WATTS_TEXT] = "invalid_watts"
             else:
                 return self.async_create_entry(title="", data=options)
-        current = dict(self.config_entry.options)
-        return self.async_show_form(
-            step_id="init", data_schema=_devices_schema(current), errors=errors
-        )
+        if user_input is not None:  # show what they typed again, with the error
+            schema = _devices_schema(user_input, in_gallons=False)
+        else:
+            schema = _devices_schema(dict(self.config_entry.options))
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

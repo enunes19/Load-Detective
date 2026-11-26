@@ -140,20 +140,30 @@ class DashboardTests(unittest.TestCase):
         return {f"sensor.{i}" for i in ids}
 
     def test_entity_ids_exist(self):
+        for name in ("load-detective.yaml", "load-detective-boiler.yaml"):
+            with open(os.path.join(ROOT, "dashboards", name)) as f:
+                lines = [ln for ln in f if not ln.lstrip().startswith("#")]
+            used = set(re.findall(r"sensor\.[a-z0-9_]+", "".join(lines)))
+            self.assertTrue(used, name)
+            self.assertEqual(used - self._expected_ids(), set(), name)
+
+    def test_main_dashboard_needs_no_boiler(self):
         with open(os.path.join(ROOT, "dashboards", "load-detective.yaml")) as f:
-            lines = [ln for ln in f if not ln.lstrip().startswith("#")]
-        used = set(re.findall(r"sensor\.[a-z0-9_]+", "".join(lines)))
-        self.assertTrue(used)
-        self.assertEqual(used - self._expected_ids(), set())
+            text = "".join(ln for ln in f if not ln.lstrip().startswith("#"))
+        self.assertNotIn("sensor.load_detective_boiler", text)
 
     def test_parses_and_has_the_four_views(self):
         try:
             import yaml
         except ImportError:
             self.skipTest("PyYAML not installed")
-        with open(os.path.join(ROOT, "dashboards", "load-detective.yaml")) as f:
-            doc = yaml.safe_load(f)
-        self.assertEqual([v["title"] for v in doc["views"]], ["Now", "Trends", "Devices", "Boiler"])
+        for name, views in (
+            ("load-detective.yaml", ["Now", "Trends", "Devices"]),
+            ("load-detective-boiler.yaml", ["Boiler"]),
+        ):
+            with open(os.path.join(ROOT, "dashboards", name)) as f:
+                doc = yaml.safe_load(f)
+            self.assertEqual([v["title"] for v in doc["views"]], views, name)
 
 
 class BacktestTests(unittest.TestCase):

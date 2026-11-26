@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Load Detective",
-        "description": "Pick the sensor that reports your whole home's power use. The most likely one is already selected; check it is the whole house, not just solar, battery or one circuit. For a Powerwall, use the home load / load power sensor. Any sensor that reads in W or kW works.",
+        "description": "Pick the sensor that reports your whole home's power use. The most likely one is already selected; check it is the whole house, not just solar, battery, one circuit, or net grid power (import minus export, which goes negative with solar). For a Powerwall, use the home load / load power sensor. Any sensor that reads in W or kW works.",
         "data": {
           "source": "Home power sensor",
           "name": "Name"
@@ -14,15 +14,17 @@
         "description": "Everything on this screen is optional: the built-in appliance rules (water heater, dryer, cooking, coffee maker and more) work with no devices at all, and you can add devices later with the Configure button. Thermostats that report heating and cooling, and dehumidifiers, are already selected. Load Detective learns each device's wattage from how much your home's power jumps when it turns on or off. Lights under about 20 W usually can't be measured; give those a wattage below. For an oil or gas boiler with several zones, put all the zone thermostats under Boiler zones instead of Devices.",
         "data": {
           "devices": "Devices (each gets its own sensors)",
+          "electric_appliances": "Which of these are electric? (untick a gas dryer or gas water heater and its rule is turned off)",
           "groups": "Whole groups (one combined sensor each)",
           "exclude": "Leave these out of the groups",
           "watts_text": "Known wattages, one per line (for example  media_player.tv: 110, or for bulbs on one switch  light.kitchen: 6 x 9  for six 9 W bulbs)",
           "learn_days": "Days of history to learn from at startup",
           "boiler_zones": "Boiler zones: thermostats that call the same boiler (counted as one appliance)",
           "boiler_name": "Boiler name",
-          "oil_deliveries_text": "Oil deliveries, one per line (for example  2026-11-03: 142.5)",
-          "tank_gallons": "Oil tank size (0 if unknown)",
-          "oil_rate": "Oil per heating hour, if you know it (0 = learn from deliveries)"
+          "oil_unit": "Oil unit (gallons or litres)",
+          "oil_deliveries_text": "Oil deliveries, one per line (for example  2026-11-03: 142.5), in the unit chosen above",
+          "tank_gallons": "Oil tank size, in the unit chosen above (0 if unknown)",
+          "oil_rate": "Oil per heating hour, in the unit chosen above, if you know it (0 = learn from deliveries)"
         },
         "sections": {
           "thresholds": {
@@ -47,10 +49,11 @@
     },
     "error": {
       "invalid_watts": "Each line must look like  light.porch: 9",
-      "invalid_deliveries": "Each line must look like  2026-11-03: 142.5  (date, then gallons)",
+      "invalid_deliveries": "Each line must look like  2026-11-03: 142.5  (date, then the amount in your chosen unit)",
       "invalid_thresholds": "The detection thresholds don't make sense together: a minimum must be below its maximum, the coffee maker limit below the toaster oven limit, and the morning window must start before it ends.",
       "source_unavailable": "Home Assistant can't read this sensor right now. Pick another one, or try again once it shows a value.",
-      "source_bad_unit": "This sensor doesn't report power in W or kW, so its numbers would be wrong. Pick a power sensor."
+      "source_bad_unit": "This sensor doesn't report power in W or kW, so its numbers would be wrong. Pick a power sensor.",
+      "source_negative": "This sensor goes below zero, which usually means it's net grid power (import minus export). Pick the sensor for your home's total consumption instead, such as the home load."
     },
     "abort": {
       "already_configured": "Load Detective is already set up for this sensor."
@@ -60,18 +63,20 @@
     "step": {
       "init": {
         "title": "Devices to watch",
-        "description": "Changes take effect right away; learning restarts from your history.",
+        "description": "Changes take effect right away, and what Load Detective has already learned is kept.",
         "data": {
           "devices": "Devices (each gets its own sensors)",
+          "electric_appliances": "Which of these are electric? (untick a gas dryer or gas water heater and its rule is turned off)",
           "groups": "Whole groups (one combined sensor each)",
           "exclude": "Leave these out of the groups",
           "watts_text": "Known wattages, one per line (for example  media_player.tv: 110, or for bulbs on one switch  light.kitchen: 6 x 9  for six 9 W bulbs)",
           "learn_days": "Days of history to learn from at startup",
           "boiler_zones": "Boiler zones: thermostats that call the same boiler (counted as one appliance)",
           "boiler_name": "Boiler name",
-          "oil_deliveries_text": "Oil deliveries, one per line (for example  2026-11-03: 142.5)",
-          "tank_gallons": "Oil tank size (0 if unknown)",
-          "oil_rate": "Oil per heating hour, if you know it (0 = learn from deliveries)"
+          "oil_unit": "Oil unit (gallons or litres)",
+          "oil_deliveries_text": "Oil deliveries, one per line (for example  2026-11-03: 142.5), in the unit chosen above",
+          "tank_gallons": "Oil tank size, in the unit chosen above (0 if unknown)",
+          "oil_rate": "Oil per heating hour, in the unit chosen above, if you know it (0 = learn from deliveries)"
         },
         "sections": {
           "thresholds": {
@@ -96,7 +101,7 @@
     },
     "error": {
       "invalid_watts": "Each line must look like  light.porch: 9",
-      "invalid_deliveries": "Each line must look like  2026-11-03: 142.5  (date, then gallons)",
+      "invalid_deliveries": "Each line must look like  2026-11-03: 142.5  (date, then the amount in your chosen unit)",
       "invalid_thresholds": "The detection thresholds don't make sense together: a minimum must be below its maximum, the coffee maker limit below the toaster oven limit, and the morning window must start before it ends."
     }
   },
@@ -112,6 +117,10 @@
     "no_hvac_action": {
       "title": "{entity} can't tell Load Detective when it is heating or cooling",
       "description": "{entity} doesn't report an hvac_action attribute (heating, cooling, idle), so Load Detective can't see when it runs and learns nothing from it. Use Configure to remove it from the watched devices or boiler zones, or use a thermostat that reports hvac_action."
+    },
+    "source_negative": {
+      "title": "Home power sensor goes below zero",
+      "description": "{entity} reports negative power, which usually means it is net grid power (import minus export) rather than your home's total consumption. Load Detective's estimates would be wrong. Remove Load Detective and add it again, choosing the whole-home load sensor (for a Powerwall, the home or load power sensor)."
     }
   },
   "services": {

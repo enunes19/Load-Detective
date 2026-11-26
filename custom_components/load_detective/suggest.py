@@ -23,6 +23,13 @@ def source_problem(state: str | None, unit: str | None) -> str | None:
         return "source_unavailable"
     if unit is not None and unit not in POWER_UNITS:
         return "source_bad_unit"
+    try:
+        # A whole-home load never goes below zero. Below zero means the sensor is net
+        # grid power (import minus export), which hides what the house is using.
+        if float(state) < -1e-6:
+            return "source_negative"
+    except (TypeError, ValueError):
+        pass
     return None
 
 

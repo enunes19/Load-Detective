@@ -153,8 +153,15 @@ def since_last_delivery(deliveries, daily, since_ts: float, tz, today: date):
     return hours, False, last
 
 
-def parse_deliveries(text: str) -> list[tuple[date, float]]:
-    """'YYYY-MM-DD: gallons' per line. Raises ValueError on a bad line."""
+LITRES_PER_GALLON = 3.785411784
+
+
+def parse_deliveries(text: str, per_gallon: float = 1.0) -> list[tuple[date, float]]:
+    """'YYYY-MM-DD: amount' per line, as gallons. Raises ValueError on a bad line.
+
+    per_gallon: how many of the typed unit make one gallon (1 for gallons,
+    LITRES_PER_GALLON when the amounts are typed in litres).
+    """
     out = []
     for raw in (text or "").splitlines():
         line = raw.strip()
@@ -163,7 +170,12 @@ def parse_deliveries(text: str) -> list[tuple[date, float]]:
         day, sep, gallons = line.partition(":")
         if not sep:
             raise ValueError(line)
-        g = float(gallons.strip().lower().removesuffix("gal").removesuffix("gallons").strip())
+        amount = gallons.strip().lower()
+        for suffix in ("gallons", "gallon", "gal", "litres", "liters", "litre", "liter", "l"):
+            if amount.endswith(suffix):
+                amount = amount[: -len(suffix)]
+                break
+        g = float(amount.strip()) / per_gallon
         if g <= 0:
             raise ValueError(line)
         out.append((date.fromisoformat(day.strip()), g))

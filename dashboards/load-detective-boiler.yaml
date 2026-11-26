@@ -1,0 +1,55 @@
+# Load Detective: boiler and oil dashboard
+#
+# Only for homes that set up Boiler zones in Load Detective. Add it the same way as
+# the main dashboard (Settings > Dashboards > Add dashboard, then paste this file in
+# the Raw configuration editor), or copy the single view below into the main one.
+
+title: Load Detective Boiler
+views:
+  # ------------------------------------------------------------- BOILER
+  - title: Boiler
+    path: boiler
+    icon: mdi:water-boiler
+    cards:
+      - type: entities
+        title: Oil
+        entities:
+          - entity: sensor.load_detective_boiler_oil_remaining
+            name: Oil remaining
+          - entity: sensor.load_detective_boiler_oil_used_since_delivery
+            name: Burned since last delivery
+          - entity: sensor.load_detective_boiler_oil
+            name: Total oil burned (tracked)
+          - entity: sensor.load_detective_boiler_hours
+            name: Total heating hours
+          - entity: sensor.load_detective_boiler_oil_rate
+            name: Gallons per heating hour
+
+      - type: statistics-graph
+        title: Heating hours per day
+        chart_type: bar
+        period: day
+        days_to_show: 30
+        stat_types:
+          - change
+        entities:
+          - entity: sensor.load_detective_boiler_hours
+            name: Heating hours
+
+      - type: statistics-graph
+        title: Oil burned per day (gallons)
+        chart_type: bar
+        period: day
+        days_to_show: 30
+        stat_types:
+          - change
+        entities:
+          - entity: sensor.load_detective_boiler_oil
+            name: Gallons
+
+      - type: history-graph
+        title: Boiler electricity (kW)
+        hours_to_show: 24
+        entities:
+          - entity: sensor.load_detective_boiler_power
+            name: Boiler
