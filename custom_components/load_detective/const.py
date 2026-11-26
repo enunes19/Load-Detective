@@ -22,6 +22,8 @@ WATCH_DOMAINS = [
     "light",
     "switch",
     "input_boolean",
+    "binary_sensor",  # e.g. a charger's "charging" or an appliance's "running" sensor
+    "water_heater",
 ]
 
 # Domains that can be watched as a whole, with one combined sensor.

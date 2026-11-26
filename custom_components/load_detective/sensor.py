@@ -170,6 +170,8 @@ def device_mode(entity_id: str, state):
         action = state.attributes.get("action")
         if action is not None:
             return "on" if action in ("drying", "humidifying") else None
+    if domain == "water_heater":
+        return None if state.state in ("off", "standby") else "on"
     return "on" if state.state == "on" else None
 
 

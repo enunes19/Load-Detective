@@ -90,6 +90,15 @@ class HarnessTests(unittest.TestCase):
         self.assertNotEqual(getattr(dryer, "_attr_entity_registry_visible_default", True), False)
         self.assertEqual(s.LearnedDevicesSensor._attr_entity_category, "DIAGNOSTIC")
 
+    def test_more_device_types_can_be_watched(self):
+        S = ha_stub.State
+        mode = self.sensor.device_mode
+        self.assertEqual(mode("binary_sensor.mower_charging", S("on")), "on")
+        self.assertIsNone(mode("binary_sensor.mower_charging", S("off")))
+        self.assertEqual(mode("water_heater.tank", S("electric")), "on")
+        self.assertIsNone(mode("water_heater.tank", S("off")))
+        self.assertIs(mode("binary_sensor.x", S("unavailable")), self.sensor.IGNORE)
+
     # --- services and rename listener --------------------------------------------------
 
     def _setup(self, with_runtime=True):
