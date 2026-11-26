@@ -7,9 +7,11 @@ import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 
 from .boiler import parse_deliveries
+from .classifier import THRESHOLD_SPECS, Settings, clean_overrides, validate_overrides
 from .const import (
     CONF_BOILER_NAME,
     CONF_BOILER_ZONES,
@@ -21,6 +23,7 @@ from .const import (
     CONF_OIL_RATE,
     CONF_SOURCE,
     CONF_TANK_GALLONS,
+    CONF_THRESHOLDS,
     DEFAULT_BOILER_NAME,
     CONF_WATTS,
     DEFAULT_LEARN_DAYS,
@@ -56,6 +59,22 @@ def _text_to_watts(text: str) -> dict[str, float]:
 
 def _deliveries_to_text(deliveries) -> str:
     return "\n".join(f"{d}: {float(g):g}" for d, g in sorted(deliveries))
+
+
+def _thresholds_schema(current: dict[str, Any]) -> vol.Schema:
+    """One number box per tunable detection threshold, pre-filled."""
+    base = Settings()
+    fields: dict[Any, Any] = {}
+    for key, (low, high, step, unit) in THRESHOLD_SPECS.items():
+        default = getattr(base, key)
+        value = current.get(key, default)
+        fields[vol.Optional(key, default=value)] = selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=low, max=high, step=step, unit_of_measurement=unit,
+                mode=selector.NumberSelectorMode.BOX,
+            )
+        )
+    return vol.Schema(fields)
 
 
 def _devices_schema(defaults: dict[str, Any]) -> vol.Schema:
@@ -122,11 +141,19 @@ def _devices_schema(defaults: dict[str, Any]) -> vol.Schema:
                     mode=selector.NumberSelectorMode.BOX,
                 )
             ),
+            vol.Required(CONF_THRESHOLDS): section(
+                _thresholds_schema(defaults.get(CONF_THRESHOLDS, {})),
+                {"collapsed": True},
+            ),
         }
     )
 
 
 class BadDeliveries(ValueError):
+    pass
+
+
+class BadThresholds(ValueError):
     pass
 
 
@@ -136,7 +163,12 @@ def _clean_devices(user_input: dict[str, Any]) -> dict[str, Any]:
         deliveries = parse_deliveries(user_input.get(CONF_DELIVERIES_TEXT, ""))
     except ValueError as err:
         raise BadDeliveries(str(err)) from err
+    # Only thresholds that differ from the defaults are stored.
+    thresholds = clean_overrides(user_input.get(CONF_THRESHOLDS, {}))
+    if validate_overrides(thresholds):
+        raise BadThresholds("thresholds out of range or contradictory")
     return {
+        CONF_THRESHOLDS: thresholds,
         CONF_BOILER_ZONES: list(user_input.get(CONF_BOILER_ZONES, [])),
         CONF_BOILER_NAME: (user_input.get(CONF_BOILER_NAME) or DEFAULT_BOILER_NAME).strip(),
         CONF_OIL_DELIVERIES: [[d.isoformat(), g] for d, g in deliveries],
@@ -183,6 +215,8 @@ class LoadDetectiveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 options = _clean_devices(user_input)
             except BadDeliveries:
                 errors[CONF_DELIVERIES_TEXT] = "invalid_deliveries"
+            except BadThresholds:
+                errors["base"] = "invalid_thresholds"
             except ValueError:
                 errors[CONF_WATTS_TEXT] = "invalid_watts"
             else:
@@ -211,6 +245,8 @@ class LoadDetectiveOptionsFlow(config_entries.OptionsFlow):
                 options = _clean_devices(user_input)
             except BadDeliveries:
                 errors[CONF_DELIVERIES_TEXT] = "invalid_deliveries"
+            except BadThresholds:
+                errors["base"] = "invalid_thresholds"
             except ValueError:
                 errors[CONF_WATTS_TEXT] = "invalid_watts"
             else:

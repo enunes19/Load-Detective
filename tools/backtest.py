@@ -4,15 +4,26 @@
 Usage:
     python3 backtest.py history.csv [--tz America/New_York] [--day 2026-11-19]
                                     [--events] [--out labeled.csv]
+                                    [--set wh_min_kw=4.0 ...]
+    python3 backtest.py load_detective-diagnostics.json --events
 
 The CSV is the History panel download (entity_id,state,last_changed).
 Values are assumed to be kW; add --watts if your sensor reports W.
+
+A .json file is the integration's "Download diagnostics" file. It carries the
+last 24 hours of the sensor, the time zone and any thresholds you changed, so
+no other options are needed.
+
+--set tries a detection threshold without touching Home Assistant (names are
+in THRESHOLD_SPECS in classifier.py and in the setup screen). It can be
+repeated. Only the pattern rules run here, not the watched-device layer.
 """
 from __future__ import annotations
 
 import argparse
 import csv
 import importlib.util
+import json
 import os
 import sys
 from collections import defaultdict
@@ -47,24 +58,67 @@ def load(path, watts=False):
     return rows[dense_from:]
 
 
+def load_diagnostics(path):
+    """(samples, time zone name, changed thresholds) from a diagnostics download."""
+    with open(path) as f:
+        d = json.load(f)
+    grid = d.get("source_history") or {}
+    start, step = grid.get("start_ts"), grid.get("step_seconds", C.STEP_S)
+    if start is None:
+        sys.exit("The diagnostics file has no source_history (was the integration running?)")
+    samples = [(start + i * step, v) for i, v in enumerate(grid.get("kw", [])) if v is not None]
+    return samples, d.get("timezone"), d.get("thresholds_changed") or {}
+
+
+def parse_sets(items):
+    out = {}
+    for item in items or []:
+        key, sep, val = item.partition("=")
+        if not sep or key not in C.THRESHOLD_SPECS:
+            sys.exit(f"--set {item!r}: expected name=value with one of {', '.join(C.THRESHOLD_SPECS)}")
+        try:
+            out[key] = float(val)
+        except ValueError:
+            sys.exit(f"--set {item!r}: {val!r} is not a number")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("csv")
-    ap.add_argument("--tz", default="America/New_York")
+    ap.add_argument("csv", help="History CSV, or a diagnostics .json")
+    ap.add_argument("--tz", default=None, help="default: from the diagnostics file, else America/New_York")
     ap.add_argument("--watts", action="store_true")
     ap.add_argument("--day", help="only list events for this local date (YYYY-MM-DD)")
     ap.add_argument("--events", action="store_true", help="list every event")
     ap.add_argument("--out", help="write per-sample labels to this CSV")
+    ap.add_argument("--set", action="append", metavar="NAME=VALUE",
+                    help="try a detection threshold, e.g. --set dryer_min_minutes=20")
     a = ap.parse_args()
 
-    tz = ZoneInfo(a.tz)
-    samples = load(a.csv, a.watts)
+    overrides = {}
+    tz_name = a.tz
+    if a.csv.lower().endswith(".json"):
+        samples, diag_tz, overrides = load_diagnostics(a.csv)
+        tz_name = tz_name or diag_tz
+    else:
+        samples = load(a.csv, a.watts)
+    tz_name = tz_name or "America/New_York"
+    overrides = {**overrides, **parse_sets(a.set)}
+    settings = C.settings_from_overrides(overrides)
+    if C.validate_overrides(overrides):
+        sys.exit("Those thresholds contradict each other (a minimum above its maximum, or the morning window reversed).")
+    if not samples:
+        sys.exit("No readings found in the input.")
+
+    tz = ZoneInfo(tz_name)
     times, p = C.resample(samples, samples[0][0], samples[-1][0])
     local = [datetime.fromtimestamp(t, timezone.utc).astimezone(tz) for t in times]
     hours = [d.hour for d in local]
-    out, events = C.classify(p, hours)
+    out, events = C.classify(p, hours, settings)
 
-    print(f"{len(samples)} readings, {local[0]:%Y-%m-%d %H:%M} to {local[-1]:%Y-%m-%d %H:%M} ({a.tz})\n")
+    print(f"{len(samples)} readings, {local[0]:%Y-%m-%d %H:%M} to {local[-1]:%Y-%m-%d %H:%M} ({tz_name})")
+    changed = C.clean_overrides(overrides)
+    print("Thresholds: " + (", ".join(f"{k}={v:g}" for k, v in changed.items()) if changed else "defaults") + "\n")
 
     # Daily kWh by label
     daily = defaultdict(lambda: defaultdict(float))

@@ -9,6 +9,7 @@ CONF_GROUPS = "groups"
 CONF_EXCLUDE = "exclude"
 CONF_WATTS = "watts"
 CONF_LEARN_DAYS = "learn_days"
+CONF_THRESHOLDS = "thresholds"  # section of detection thresholds in the setup screen
 
 DEFAULT_LEARN_DAYS = 7
 

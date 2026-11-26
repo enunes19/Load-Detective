@@ -38,12 +38,16 @@ so other homes' appliances may need different thresholds.
 1. **Settings → Devices & services → Add integration → Load Detective.**
 2. Pick the home power sensor. For a Powerwall that's the home load sensor
    (the Tesla integration names it like `sensor.<site name>_load_power`).
-3. Pick the devices to watch:
+3. Pick the devices to watch. Everything on this screen is optional: the
+   built-in appliance rules work with no devices at all, and you can add
+   devices later with **Configure**.
    - **Devices:** each gets its own sensors. Thermostats get three: heating,
      cooling and fan.
    - **Whole groups:** for example Lights, with one combined sensor.
    - **Known wattages:** one per line, like `media_player.tv: 110`.
    - **Days of history:** how far back to learn from at startup (default 7).
+   - **Detection thresholds (advanced):** a collapsed section; see
+     [Tuning the pattern rules](#tuning-the-pattern-rules).
 
 To change the list later, use the integration's **Configure** button.
 Learning restarts from history when you do.
@@ -57,6 +61,42 @@ that's what the Energy dashboard shows. Power sensors add "power". Watched
 devices use their own Home Assistant name, with the thermostat split into
 "heating", "cooling" and "fan". Rename the device in Home Assistant and its
 sensors follow. To override any single name, open the sensor → ⚙ → Name.
+
+Entity IDs start with the integration name so they can't collide with other
+integrations. Power sensors end in `_power` and energy sensors in `_energy`:
+
+| Name | Entity ID |
+| ---- | --------- |
+| Dryer power | `sensor.load_detective_dryer_power` |
+| Dryer (energy) | `sensor.load_detective_dryer_energy` |
+| Always on power | `sensor.load_detective_always_on_power` |
+| Activity | `sensor.load_detective_activity` |
+| Learned devices | `sensor.load_detective_learned_devices` |
+| Boiler heating hours | `sensor.load_detective_boiler_hours` |
+
+The appliance part is `water_heater`, `dryer`, `range`, `coffee_maker`,
+`toaster_oven`, `small_appliance`, `always_on` or `other`. A watched thermostat
+looks like `sensor.load_detective_climate_<name>_heating_power`.
+
+If you installed before these IDs were introduced, your existing sensors keep
+the IDs they had (for example `sensor.dryer`). Rename them in the entity
+settings, or remove and re-add the integration to get the new ones.
+
+## What to expect in the first week
+
+Right after setup, the appliance rules start working from your last few days
+of history. A one-time notification in Home Assistant says the same thing:
+
+- **Right away:** water heater, dryer, cooking and always-on estimates.
+- **Day one or two:** big watched devices (furnace blower, AC, dehumidifier)
+  get a learned wattage.
+- **A few weeks:** 30–50 W devices. Single LED bulbs usually never do; give
+  those a wattage under **Known wattages**.
+- Energy totals lag about 15 minutes and are never revised.
+
+To watch progress, open the **Load Detective learned devices** sensor. Its
+`devices` attribute lists each device's status (learning, learned, too small
+to measure, not switching, fixed).
 
 ## What you get
 
@@ -143,6 +183,18 @@ Settings → Dashboards → Energy → Individual devices → add the `..._energ
 sensors you want. Skip **Other**: Home Assistant already shows what's left as
 "untracked." History starts from install.
 
+## Dashboard
+
+[`dashboards/load-detective.yaml`](dashboards/load-detective.yaml) is a ready
+made dashboard with four views: what's running now, daily trends by appliance,
+what has been learned, and the boiler and oil. It uses only built-in cards.
+
+1. Settings → Dashboards → Add dashboard → New dashboard from scratch.
+2. Open it, then ⋮ → Raw configuration editor.
+3. Paste the file's contents and save.
+
+No boiler? Delete the **Boiler** view at the bottom of the file.
+
 ## How live updates work
 
 - Every 30 seconds it classifies the last 6 hours.
@@ -157,21 +209,65 @@ sensors you want. Skip **Other**: Home Assistant already shows what's left as
 
 ## Tuning the pattern rules
 
-The thresholds (water heater step size, dryer length, morning window and so
-on) are set in `Settings` in `classifier.py`, tuned to the house they were built on. They
-aren't in the setup screen yet.
+The rules were tuned on one house, so your appliances may sit on different
+thresholds. Open the integration's **Configure** button and expand
+**Detection thresholds (advanced)**:
+
+| Setting | What it controls |
+| ------- | ---------------- |
+| Water heater: smallest / largest step, shortest run | The size and length of the element's flat step |
+| Dryer: swing size, minimum peak, shortest cycle | How big and long the on/off swings must be |
+| Cooking and small appliances: burst threshold | Where a burst of power starts counting |
+| Coffee maker / toaster oven: longest burst | How short a burst must be to count as each |
+| Morning window | The hours when a short burst is a coffee maker or toaster oven |
+
+Only values you change are saved, so you keep picking up improved defaults for
+everything else. The setup screen refuses combinations that can't work (a
+minimum above its maximum, a reversed morning window). Changes apply from then
+on; energy already counted isn't revised.
+
+To find good values without trial and error in Home Assistant, try them on your
+own history first (next section).
 
 ## Checking the rules against your own history
 
-`tools/backtest.py` runs the pattern rules on a History panel CSV export of
-the home load sensor (it doesn't include watched devices):
+`tools/backtest.py` runs the pattern rules on your home load history (it
+doesn't include watched devices). It reads either a History panel CSV export
+or the integration's diagnostics file, which is easier:
+
+1. Settings → Devices & services → Load Detective → ⋮ → **Download diagnostics**.
+2. Run the tool on that file. It picks up your time zone and any thresholds
+   you changed.
 
 ```bash
+python3 tools/backtest.py load_detective-diagnostics.json --events
 python3 tools/backtest.py history.csv                   # daily kWh per appliance
 python3 tools/backtest.py history.csv --day 2026-11-19  # that day's events
-python3 tools/backtest.py history.csv --events          # every event
 python3 tools/backtest.py history.csv --out labeled.csv # per-sample output
+python3 tools/backtest.py history.csv --set dryer_min_minutes=20 --set burst_on_kw=1.1
 ```
+
+`--set` tries a threshold without touching Home Assistant, using the same names
+as the setup screen (the list is `THRESHOLD_SPECS` in `classifier.py`). Run the
+tests with `python3 -m unittest discover tests`; they need no Home Assistant.
+
+## Troubleshooting and diagnostics
+
+Load Detective says so in **Settings → System → Repairs** when something can't
+work, instead of failing quietly. Each notice appears after the problem has
+lasted 15 minutes and clears by itself once it's fixed:
+
+- **Home power sensor is unavailable:** it stopped reporting.
+- **Home power sensor has an unexpected unit:** it isn't in W or kW.
+- **A thermostat can't tell Load Detective when it is heating or cooling:** it
+  has no `hvac_action` attribute, so nothing can be learned from it.
+
+If an appliance lands under the wrong label, download the diagnostics file
+(Settings → Devices & services → Load Detective → ⋮ → **Download diagnostics**)
+and attach it to an [issue](https://github.com/enunes19/Load-Detective/issues).
+It holds your settings, what was learned, recent events and the last 24 hours
+of the home power sensor, plus the entity IDs of the devices you watch. There
+are no passwords or tokens, but look it over before posting it publicly.
 
 ## Known limits
 

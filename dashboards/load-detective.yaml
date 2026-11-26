@@ -1,0 +1,200 @@
+# Load Detective dashboard
+#
+# Install (about 2 minutes):
+#   1. Settings > Dashboards > Add dashboard > New dashboard from scratch. Name it "Load Detective".
+#   2. Open it, tap the pencil (top right) > three dots > Raw configuration editor.
+#   3. Select everything, paste this whole file, Save.
+#
+# Uses only built-in cards, so there is nothing else to install.
+#
+# Entity IDs below are the ones Load Detective creates on a new install: they start
+# with "load_detective_", power sensors end in "_power" and energy sensors in
+# "_energy". If you installed an early version, your sensors may still be called
+# sensor.dryer and so on; find and replace those IDs in this file (or rename the
+# sensors in Home Assistant).
+#
+# No oil or gas boiler? Delete the "Boiler" view at the bottom.
+
+title: Load Detective
+views:
+  # ---------------------------------------------------------------- NOW
+  - title: Now
+    path: now
+    icon: mdi:home-lightning-bolt-outline
+    cards:
+      - type: tile
+        entity: sensor.load_detective_activity
+        name: Running right now
+        icon: mdi:home-lightning-bolt-outline
+        vertical: true
+
+      - type: entities
+        title: Power now (kW)
+        entities:
+          - entity: sensor.load_detective_water_heater_power
+            name: Water heater element
+          - entity: sensor.load_detective_dryer_power
+            name: Dryer
+          - entity: sensor.load_detective_range_power
+            name: Range / cooking
+          - entity: sensor.load_detective_coffee_maker_power
+            name: Coffee maker
+          - entity: sensor.load_detective_toaster_oven_power
+            name: Toaster oven
+          - entity: sensor.load_detective_small_appliance_power
+            name: Small appliance
+          - entity: sensor.load_detective_always_on_power
+            name: Always on
+          - entity: sensor.load_detective_other_power
+            name: Other
+
+      - type: history-graph
+        title: Last 6 hours
+        hours_to_show: 6
+        entities:
+          - entity: sensor.load_detective_always_on_power
+            name: Always on
+          - entity: sensor.load_detective_water_heater_power
+            name: Water heater
+          - entity: sensor.load_detective_dryer_power
+            name: Dryer
+          - entity: sensor.load_detective_range_power
+            name: Range
+          - entity: sensor.load_detective_small_appliance_power
+            name: Small appliance
+          - entity: sensor.load_detective_other_power
+            name: Other
+
+      - type: markdown
+        title: Recent events
+        content: >-
+          {% set events = state_attr('sensor.load_detective_activity', 'recent_events') %}
+          {% if events %}
+          {% for e in (events | reverse | list)[:10] %}
+          - **{{ e.appliance }}**, {{ as_timestamp(e.start) | timestamp_custom('%a %-I:%M %p') }},
+            {{ e.minutes | round(0) | int }} min, {{ e.kwh }} kWh{% if e.ongoing %} (running){% endif %}
+          {% endfor %}
+          {% else %}
+          No events yet. They appear once an appliance cycle finishes.
+          {% endif %}
+
+  # ------------------------------------------------------------- TRENDS
+  - title: Trends
+    path: trends
+    icon: mdi:chart-bar
+    cards:
+      - type: statistics-graph
+        title: Daily energy by appliance (kWh, last 14 days)
+        chart_type: bar
+        period: day
+        days_to_show: 14
+        stat_types:
+          - change
+        entities:
+          - entity: sensor.load_detective_water_heater_energy
+            name: Water heater
+          - entity: sensor.load_detective_dryer_energy
+            name: Dryer
+          - entity: sensor.load_detective_range_energy
+            name: Range / cooking
+          - entity: sensor.load_detective_coffee_maker_energy
+            name: Coffee maker
+          - entity: sensor.load_detective_toaster_oven_energy
+            name: Toaster oven
+          - entity: sensor.load_detective_small_appliance_energy
+            name: Small appliance
+          - entity: sensor.load_detective_always_on_energy
+            name: Always on
+
+      - type: statistics-graph
+        title: Always-on baseline (kWh per day)
+        chart_type: bar
+        period: day
+        days_to_show: 30
+        stat_types:
+          - change
+        entities:
+          - entity: sensor.load_detective_always_on_energy
+            name: Always on
+
+      - type: entities
+        title: Running totals (kWh)
+        entities:
+          - entity: sensor.load_detective_water_heater_energy
+          - entity: sensor.load_detective_dryer_energy
+          - entity: sensor.load_detective_range_energy
+          - entity: sensor.load_detective_coffee_maker_energy
+          - entity: sensor.load_detective_toaster_oven_energy
+          - entity: sensor.load_detective_small_appliance_energy
+          - entity: sensor.load_detective_always_on_energy
+          - entity: sensor.load_detective_other_energy
+
+  # ------------------------------------------------------------ DEVICES
+  - title: Devices
+    path: devices
+    icon: mdi:school-outline
+    cards:
+      - type: markdown
+        title: What Load Detective has learned
+        content: >-
+          {% set d = state_attr('sensor.load_detective_learned_devices', 'devices') %}
+          {% if d %}
+          | Device | Status | Watts | Switches seen |
+          |---|---|---|---|
+          {% for k, v in d.items() | sort %}
+          | {{ k.replace('|', ' ') }} | {{ v.status }} | {{ v.watts if v.watts else '–' }} | {{ v.switches_measured }} |
+          {% endfor %}
+
+          *"learning" means more switches are needed. "too small to measure" devices can be given a wattage in the integration's Configure screen.*
+          {% else %}
+          No watched devices yet. Add some under Configure on the Load Detective integration.
+          {% endif %}
+
+  # ------------------------------------------------------------- BOILER
+  # Delete this whole view if you did not set up Boiler zones.
+  - title: Boiler
+    path: boiler
+    icon: mdi:water-boiler
+    cards:
+      - type: entities
+        title: Oil
+        entities:
+          - entity: sensor.load_detective_boiler_oil_remaining
+            name: Oil remaining
+          - entity: sensor.load_detective_boiler_oil_used_since_delivery
+            name: Burned since last delivery
+          - entity: sensor.load_detective_boiler_oil
+            name: Total oil burned (tracked)
+          - entity: sensor.load_detective_boiler_hours
+            name: Total heating hours
+          - entity: sensor.load_detective_boiler_oil_rate
+            name: Gallons per heating hour
+
+      - type: statistics-graph
+        title: Heating hours per day
+        chart_type: bar
+        period: day
+        days_to_show: 30
+        stat_types:
+          - change
+        entities:
+          - entity: sensor.load_detective_boiler_hours
+            name: Heating hours
+
+      - type: statistics-graph
+        title: Oil burned per day (gallons)
+        chart_type: bar
+        period: day
+        days_to_show: 30
+        stat_types:
+          - change
+        entities:
+          - entity: sensor.load_detective_boiler_oil
+            name: Gallons
+
+      - type: history-graph
+        title: Boiler electricity (kW)
+        hours_to_show: 24
+        entities:
+          - entity: sensor.load_detective_boiler_power
+            name: Boiler

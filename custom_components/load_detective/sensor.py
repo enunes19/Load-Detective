@@ -18,6 +18,7 @@ from collections import deque
 from datetime import date, datetime, timedelta, timezone
 from functools import partial
 
+from homeassistant.components import persistent_notification
 from homeassistant.components.recorder import get_instance, history
 from homeassistant.components.sensor import (
     RestoreSensor,
@@ -37,6 +38,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.device_registry import DeviceEntryType
 
 try:
@@ -57,9 +59,9 @@ from .classifier import (
     LABELS,
     OTHER,
     STEP_S,
-    Settings,
     classify,
     resample,
+    settings_from_overrides,
 )
 from .boiler import (
     BOILER_ID,
@@ -81,6 +83,7 @@ from .const import (
     CONF_GROUPS,
     CONF_LEARN_DAYS,
     CONF_SOURCE,
+    CONF_THRESHOLDS,
     CONF_WATTS,
     DEFAULT_LEARN_DAYS,
     DEFAULT_NAME,
@@ -88,6 +91,7 @@ from .const import (
     GROUP_DOMAINS,
 )
 from .learning import DeviceModel, LEARNED, FIXED, Transition, learn, measure, on_series
+from .naming import object_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -96,6 +100,25 @@ SETTLE_SAMPLES = 30  # 15 minutes at 30 s
 UPDATE_INTERVAL = timedelta(seconds=STEP_S)
 MAX_EVENTS_ATTR = 15
 MEASURE_AFTER_S = 420  # wait this long after a switch before measuring it
+ISSUE_AFTER_S = 900  # a problem must last this long before a Repairs notice appears
+POWER_UNITS = ("W", "kW", "MW")
+
+WELCOME_MESSAGE = """\
+Load Detective is learning from the last {days} days of your history. What to expect:
+
+- **Right away:** appliance estimates (water heater, dryer, cooking, always-on) start showing.
+- **Day one or two:** big devices you chose to watch, like a furnace blower or dehumidifier, get a learned wattage.
+- **A few weeks:** 30 to 50 W devices. Single LED bulbs usually never do; give those a wattage in Configure.
+- **Energy totals** count each reading once it is 15 minutes old, so they lag a little but are never revised.
+
+Check progress on the **Load Detective learned devices** sensor; its `devices` attribute lists every device's status.
+
+To see energy by appliance, go to Settings > Dashboards > Energy > Individual devices and add the `Load Detective ... energy` sensors (skip Other; Home Assistant already shows what's left as untracked).
+
+There is a ready-made dashboard you can paste in: [dashboards/load-detective.yaml](https://github.com/enunes19/Load-Detective/blob/main/dashboards/load-detective.yaml).
+
+If an appliance lands under the wrong label, open the integration, use the three-dot menu, choose **Download diagnostics**, and attach the file to an issue at https://github.com/enunes19/Load-Detective/issues.
+"""
 
 CLIMATE_MODES = ("heating", "cooling", "fan")
 ON_MEDIA_STATES = ("on", "playing", "paused", "idle", "buffering")
@@ -280,10 +303,22 @@ def _run_job(samples, now_ts, settings, intervals, kw_by_key, ready, all_ts, boi
 class LoadDetective:
     """Keeps buffers, learns devices, runs the classifier, feeds the entities."""
 
-    def __init__(self, hass: HomeAssistant, config, entry_id: str = "default") -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config,
+        entry_id: str = "default",
+        title: str = DEFAULT_NAME,
+    ) -> None:
         self.hass = hass
+        self.entry_id = entry_id
+        self.title = title
         self.source: str = config[CONF_SOURCE]
-        self.settings = Settings()
+        self.thresholds: dict = dict(config.get(CONF_THRESHOLDS, {}))
+        self.settings = settings_from_overrides(self.thresholds)
+        # Repairs notices currently shown, and when each problem was first seen.
+        self._issues: set[str] = set()
+        self._problem_since: dict[str, float] = {}
         # Boiler: several zone thermostats counted as one appliance.
         self.zones: list[str] = list(config.get(CONF_BOILER_ZONES, []))
         self.boiler_name: str = config.get(CONF_BOILER_NAME) or DEFAULT_BOILER_NAME
@@ -384,6 +419,7 @@ class LoadDetective:
         stored = await self._store.async_load()
         if isinstance(stored, dict) and isinstance(stored.get("daily"), dict):
             self.heat.update(stored)
+        self._welcome()
         await self._async_backfill()
         if self.stopped:  # unloaded while history was loading
             return
@@ -406,6 +442,100 @@ class LoadDetective:
             {k: m.summary()["status"] for k, m in self.models.items()},
         )
         await self.async_refresh()
+
+    def _welcome(self) -> None:
+        """Show the first-run guide once per install (the flag is saved with the heat store)."""
+        if self.heat.get("welcomed"):
+            return
+        self.heat["welcomed"] = True
+        self._save()
+        persistent_notification.async_create(
+            self.hass,
+            WELCOME_MESSAGE.format(days=self.learn_days or 0),
+            title="Load Detective is set up",
+            notification_id=f"{DOMAIN}_welcome_{self.entry_id}",
+        )
+
+    # -- Repairs ----------------------------------------------------------
+
+    def _set_issue(self, name: str, active: bool, placeholders: dict[str, str]) -> None:
+        """Create or clear one Repairs notice, but only once its problem has lasted a while."""
+        issue_id = f"{self.entry_id}_{name}"
+        if not active:
+            self._problem_since.pop(issue_id, None)
+            if issue_id in self._issues:
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+                self._issues.discard(issue_id)
+            return
+        first = self._problem_since.setdefault(issue_id, time.time())
+        if issue_id in self._issues or time.time() - first < ISSUE_AFTER_S:
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=name.split(":", 1)[0],
+            translation_placeholders=placeholders,
+        )
+        self._issues.add(issue_id)
+
+    def _check_health(self) -> None:
+        """Spot setups that can't work and say so in Repairs instead of failing quietly."""
+        src = self.hass.states.get(self.source)
+        down = src is None or src.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, "")
+        self._set_issue("source_unavailable", down, {"entity": self.source})
+        unit = None if down else src.attributes.get("unit_of_measurement")
+        self._set_issue(
+            "source_bad_unit",
+            unit is not None and unit not in POWER_UNITS,
+            {"entity": self.source, "unit": str(unit)},
+        )
+        # Thermostats must report hvac_action (heating / cooling / idle), otherwise
+        # there is nothing to learn from. One notice per thermostat.
+        for eid in [e for e in self.subscribed if e.startswith("climate.")]:
+            st = self.hass.states.get(eid)
+            known = st is not None and st.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+            missing = known and st.attributes.get("hvac_action") is None
+            self._set_issue(f"no_hvac_action:{eid}", missing, {"entity": eid})
+
+    @property
+    def open_issues(self) -> list[str]:
+        """Repairs notices currently shown for this install (for diagnostics)."""
+        return sorted(self._issues)
+
+    def _clear_issues(self) -> None:
+        for issue_id in list(self._issues):
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+        self._issues.clear()
+        self._problem_since.clear()
+
+    async def async_source_history(self, hours: int = 24) -> list[tuple[float, float]]:
+        """The source sensor's readings from the last `hours`, as (epoch seconds, kW)."""
+        end = dt_util.utcnow()
+        start = end - timedelta(hours=hours)
+        recorder = get_instance(self.hass)
+        try:
+            src = await recorder.async_add_executor_job(
+                partial(
+                    history.state_changes_during_period,
+                    self.hass,
+                    start,
+                    end,
+                    self.source,
+                    include_start_time_state=True,
+                )
+            )
+        except Exception:  # noqa: BLE001 - diagnostics must never fail on this
+            return []
+        out = []
+        for state in src.get(self.source.lower(), []):
+            kw = _to_kw(state)
+            if kw is not None:
+                out.append((state.last_updated.timestamp(), kw))
+        out.sort()
+        return out
 
     async def _async_backfill(self) -> None:
         """Load recent history: 6 h for the buffers, learn_days for learning."""
@@ -604,10 +734,12 @@ class LoadDetective:
         self._unsubs.clear()
         self._listeners.clear()
         self._energy_listeners.clear()
+        self._clear_issues()
 
     async def async_refresh(self) -> None:
         if self._running or not self.started or self.stopped:
             return
+        self._check_health()
         now_ts = time.time()
         cutoff = now_ts - BUFFER_S - 900
         while self.samples and self.samples[0][0] < cutoff:
@@ -745,8 +877,9 @@ class LoadDetective:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities) -> None:
     config = {**entry.data, **entry.options}
-    detective = LoadDetective(hass, config, entry.entry_id)
     title = entry.title or DEFAULT_NAME
+    detective = LoadDetective(hass, config, entry.entry_id, title)
+    entry.runtime_data = detective  # read by diagnostics.py
     ctx = (detective, entry.entry_id, title)
 
     entities: list[SensorEntity] = [ActivitySensor(*ctx), LearnedDevicesSensor(*ctx)]
@@ -793,7 +926,12 @@ def _slug(target: str) -> str:
 
 
 class _Base(SensorEntity):
-    """Names are the appliance itself ("Dryer"), not "Load Detective Dryer"."""
+    """Names are the appliance itself ("Dryer"), not "Load Detective Dryer".
+
+    Entity IDs, though, start with the integration name (sensor.load_detective_dryer_power)
+    so they can't collide with other integrations. Existing installs keep the IDs
+    they already have.
+    """
 
     _attr_should_poll = False
     _attr_has_entity_name = False
@@ -801,6 +939,7 @@ class _Base(SensorEntity):
     def __init__(self, detective: LoadDetective, entry_id: str, title: str) -> None:
         self._d = detective
         self._uid_base = entry_id
+        self._title = title
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry_id)},
             name=title,
@@ -846,6 +985,7 @@ class PowerSensor(_ApplianceBase):
     def __init__(self, detective, entry_id, title, target, name, icon, watched=False) -> None:
         super().__init__(detective, entry_id, title, target, name, icon, watched)
         self._attr_unique_id = f"{self._uid_base}_{_slug(target)}_power"
+        self.entity_id = f"sensor.{object_id(title, target, 'power')}"
 
     async def async_added_to_hass(self) -> None:
         self._refresh_name()
@@ -869,6 +1009,7 @@ class EnergySensor(_ApplianceBase, RestoreSensor):
         super().__init__(detective, entry_id, title, target, name, icon, watched)
         self._total = 0.0
         self._attr_unique_id = f"{self._uid_base}_{_slug(target)}_energy"
+        self.entity_id = f"sensor.{object_id(title, target, 'energy')}"
         self._attr_native_value = 0.0
 
     async def async_added_to_hass(self) -> None:
@@ -911,6 +1052,7 @@ class ActivitySensor(_Base):
         super().__init__(detective, entry_id, title)
         self._attr_name = f"{title} activity"
         self._attr_unique_id = f"{self._uid_base}_activity"
+        self.entity_id = f"sensor.{object_id(title, 'activity')}"
 
     async def async_added_to_hass(self) -> None:
         self._d.add_listener(self._update)
@@ -942,6 +1084,7 @@ class LearnedDevicesSensor(_Base):
         super().__init__(detective, entry_id, title)
         self._attr_name = f"{title} learned devices"
         self._attr_unique_id = f"{self._uid_base}_learned_devices"
+        self.entity_id = f"sensor.{object_id(title, 'learned_devices')}"
 
     async def async_added_to_hass(self) -> None:
         self._d.add_listener(self._update)
@@ -1005,6 +1148,7 @@ class TotalSensor(_Base, RestoreSensor):
         self._attr_native_unit_of_measurement = unit
         self._attr_device_class = device_class
         self._attr_unique_id = f"{self._uid_base}_{_slug(target)}"
+        self.entity_id = f"sensor.{object_id(title, target)}"
         self._attr_native_value = 0.0
 
     async def async_added_to_hass(self) -> None:
@@ -1035,6 +1179,7 @@ class OilSensor(_Base):
         self._field = field
         self._attr_name = name
         self._attr_unique_id = f"{self._uid_base}_boiler_oil_{field}"
+        self.entity_id = f"sensor.{object_id(title, f'boiler_oil_{field}')}"
         if field == "rate":
             self._attr_native_unit_of_measurement = "gal/h"
             self._attr_icon = "mdi:speedometer"

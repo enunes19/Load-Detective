@@ -76,6 +76,79 @@ class Settings:
     baseline_percentile: float = 0.05
 
 
+# Thresholds shown in the setup screen: name -> (min, max, step, unit).
+# The rest of Settings stays internal. Keep translations/en.json in step
+# (tests/test_core.py checks the names and the defaults it prints).
+THRESHOLD_SPECS = {
+    "wh_min_kw": (1.0, 10.0, 0.1, "kW"),
+    "wh_max_kw": (1.0, 12.0, 0.1, "kW"),
+    "wh_min_minutes": (1.0, 60.0, 1.0, "min"),
+    "dryer_edge_kw": (0.5, 6.0, 0.1, "kW"),
+    "dryer_min_peak_kw": (1.0, 10.0, 0.1, "kW"),
+    "dryer_min_minutes": (5.0, 120.0, 1.0, "min"),
+    "burst_on_kw": (0.2, 5.0, 0.1, "kW"),
+    "coffee_max_minutes": (1.0, 10.0, 0.5, "min"),
+    "toaster_max_minutes": (5.0, 60.0, 1.0, "min"),
+    "morning_start_hour": (0, 23, 1, "h"),
+    "morning_end_hour": (1, 24, 1, "h"),
+}
+
+
+def clean_overrides(overrides) -> dict:
+    """Keep only known thresholds with usable numbers, coerced to the field's type.
+
+    Values equal to the default are dropped, so a later change to a default
+    reaches everyone who never touched that setting.
+    """
+    defaults = Settings()
+    out = {}
+    for key, value in (overrides or {}).items():
+        if key not in THRESHOLD_SPECS:
+            continue
+        default = getattr(defaults, key)
+        try:
+            value = type(default)(value)
+        except (TypeError, ValueError):
+            continue
+        if value != default:
+            out[key] = value
+    return out
+
+
+def validate_overrides(overrides) -> str | None:
+    """Return an error code if the combined thresholds make no sense, else None."""
+    s = settings_from_overrides(overrides)
+    for key, (low, high, _step, _unit) in THRESHOLD_SPECS.items():
+        if not low <= getattr(s, key) <= high:
+            return "invalid_thresholds"
+    if s.wh_min_kw >= s.wh_max_kw:
+        return "invalid_thresholds"
+    if s.coffee_max_minutes >= s.toaster_max_minutes:
+        return "invalid_thresholds"
+    if s.morning_start_hour >= s.morning_end_hour:
+        return "invalid_thresholds"
+    return None
+
+
+def settings_from_overrides(overrides) -> Settings:
+    """Settings with the user's overrides applied on top of the defaults."""
+    return Settings(**clean_overrides(overrides))
+
+
+def grid_payload(samples, start_ts, end_ts) -> dict:
+    """Compact export of a sensor's history: a regular grid of kW values.
+
+    This is what the classifier consumes, so a maintainer can re-run the exact
+    same input with tools/backtest.py.
+    """
+    times, values = resample(samples, start_ts, end_ts)
+    return {
+        "start_ts": times[0] if times else None,
+        "step_seconds": STEP_S,
+        "kw": [None if v is None else round(v, 3) for v in values],
+    }
+
+
 def _pct(values, q):
     """Percentile (nearest rank) ignoring None. Returns None if empty."""
     s = sorted(v for v in values if v is not None)

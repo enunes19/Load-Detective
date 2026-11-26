@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Load Detective",
-        "description": "Pick the sensor that reports your whole home's power use (for a Powerwall, the home load / load power sensor).",
+        "description": "Pick the sensor that reports your whole home's power use (for a Powerwall, the home load / load power sensor). Any sensor that reads in W or kW and covers the whole house works.",
         "data": {
           "source": "Home power sensor",
           "name": "Name"
@@ -11,7 +11,7 @@
       },
       "devices": {
         "title": "Devices to watch",
-        "description": "Load Detective learns each device's wattage from how much your home's power jumps when it turns on or off. Lights under about 20 W usually can't be measured; give those a wattage below. For an oil or gas boiler with several zones, put all the zone thermostats under Boiler zones instead of Devices.",
+        "description": "Everything on this screen is optional: the built-in appliance rules (water heater, dryer, cooking, coffee maker and more) work with no devices at all, and you can add devices later with the Configure button. Load Detective learns each device's wattage from how much your home's power jumps when it turns on or off. Lights under about 20 W usually can't be measured; give those a wattage below. For an oil or gas boiler with several zones, put all the zone thermostats under Boiler zones instead of Devices.",
         "data": {
           "devices": "Devices (each gets its own sensors)",
           "groups": "Whole groups (one combined sensor each)",
@@ -23,12 +23,32 @@
           "oil_deliveries_text": "Oil deliveries, one per line (for example  2026-11-03: 142.5)",
           "tank_gallons": "Oil tank size (0 if unknown)",
           "oil_rate": "Oil per heating hour, if you know it (0 = learn from deliveries)"
+        },
+        "sections": {
+          "thresholds": {
+            "name": "Detection thresholds (advanced)",
+            "description": "How the pattern rules recognise appliances. The defaults were tuned on one house with a Tesla Powerwall. If your dryer or water heater shows up under the wrong label, adjust these. Only values you change are saved; energy already counted is not revised.",
+            "data": {
+              "wh_min_kw": "Water heater: smallest step (default 3.6)",
+              "wh_max_kw": "Water heater: largest step (default 5.4)",
+              "wh_min_minutes": "Water heater: shortest run (default 5)",
+              "dryer_edge_kw": "Dryer: size of an on/off swing (default 1.8)",
+              "dryer_min_peak_kw": "Dryer: minimum peak above baseline (default 4.3)",
+              "dryer_min_minutes": "Dryer: shortest cycle (default 25)",
+              "burst_on_kw": "Cooking and small appliances: a burst starts above (default 0.9)",
+              "coffee_max_minutes": "Coffee maker: longest burst (default 3.5)",
+              "toaster_max_minutes": "Toaster oven: longest morning burst (default 20)",
+              "morning_start_hour": "Morning window starts at hour (default 5)",
+              "morning_end_hour": "Morning window ends at hour (default 10)"
+            }
+          }
         }
       }
     },
     "error": {
       "invalid_watts": "Each line must look like  light.porch: 9",
-      "invalid_deliveries": "Each line must look like  2026-11-03: 142.5  (date, then gallons)"
+      "invalid_deliveries": "Each line must look like  2026-11-03: 142.5  (date, then gallons)",
+      "invalid_thresholds": "The detection thresholds don't make sense together: a minimum must be below its maximum, the coffee maker limit below the toaster oven limit, and the morning window must start before it ends."
     },
     "abort": {
       "already_configured": "Load Detective is already set up for this sensor."
@@ -50,12 +70,46 @@
           "oil_deliveries_text": "Oil deliveries, one per line (for example  2026-11-03: 142.5)",
           "tank_gallons": "Oil tank size (0 if unknown)",
           "oil_rate": "Oil per heating hour, if you know it (0 = learn from deliveries)"
+        },
+        "sections": {
+          "thresholds": {
+            "name": "Detection thresholds (advanced)",
+            "description": "How the pattern rules recognise appliances. The defaults were tuned on one house with a Tesla Powerwall. If your dryer or water heater shows up under the wrong label, adjust these. Only values you change are saved; energy already counted is not revised.",
+            "data": {
+              "wh_min_kw": "Water heater: smallest step (default 3.6)",
+              "wh_max_kw": "Water heater: largest step (default 5.4)",
+              "wh_min_minutes": "Water heater: shortest run (default 5)",
+              "dryer_edge_kw": "Dryer: size of an on/off swing (default 1.8)",
+              "dryer_min_peak_kw": "Dryer: minimum peak above baseline (default 4.3)",
+              "dryer_min_minutes": "Dryer: shortest cycle (default 25)",
+              "burst_on_kw": "Cooking and small appliances: a burst starts above (default 0.9)",
+              "coffee_max_minutes": "Coffee maker: longest burst (default 3.5)",
+              "toaster_max_minutes": "Toaster oven: longest morning burst (default 20)",
+              "morning_start_hour": "Morning window starts at hour (default 5)",
+              "morning_end_hour": "Morning window ends at hour (default 10)"
+            }
+          }
         }
       }
     },
     "error": {
       "invalid_watts": "Each line must look like  light.porch: 9",
-      "invalid_deliveries": "Each line must look like  2026-11-03: 142.5  (date, then gallons)"
+      "invalid_deliveries": "Each line must look like  2026-11-03: 142.5  (date, then gallons)",
+      "invalid_thresholds": "The detection thresholds don't make sense together: a minimum must be below its maximum, the coffee maker limit below the toaster oven limit, and the morning window must start before it ends."
+    }
+  },
+  "issues": {
+    "source_unavailable": {
+      "title": "Home power sensor is unavailable",
+      "description": "Load Detective can't read {entity}, so its appliance estimates have stopped updating. Check the device or integration that provides this sensor. This notice clears by itself when readings come back."
+    },
+    "source_bad_unit": {
+      "title": "Home power sensor has an unexpected unit",
+      "description": "{entity} reports in {unit}, but Load Detective expects W or kW, so its estimates would be wrong. Remove Load Detective and add it again, choosing a sensor that reports power in W or kW."
+    },
+    "no_hvac_action": {
+      "title": "{entity} can't tell Load Detective when it is heating or cooling",
+      "description": "{entity} doesn't report an hvac_action attribute (heating, cooling, idle), so Load Detective can't see when it runs and learns nothing from it. Use Configure to remove it from the watched devices or boiler zones, or use a thermostat that reports hvac_action."
     }
   }
 }
