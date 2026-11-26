@@ -123,7 +123,7 @@ kW looks like cooking). The defaults suit North American 240 V appliances. Under
 appliance is on and Load Detective measures it for you. Wattages in kW or W
 both work.
 
-**No boiler.** Leave Boiler zones empty: no boiler or oil sensors are created.
+**No boiler or stove.** Leave Heating system empty: no heating or fuel sensors are created.
 Use `dashboards/load-detective.yaml`. A boiler has its own dashboard file,
 `dashboards/load-detective-boiler.yaml`.
 
@@ -133,11 +133,10 @@ work through their thermostat or climate entity, as long as it reports
 in setup. Anything else can be added by hand under Devices, or given a known
 wattage.
 
-**Oil in litres.** Choose *Litres* in the oil unit box. Deliveries, tank size
-and rate are then typed in litres, and the oil sensors show litres (Home
-Assistant also lets you change a sensor's unit in its settings). The oil
-estimate is for heating oil. Gas boilers aren't converted to cubic metres or
-therms yet.
+**Other fuels and units.** Pick your fuel and unit under *Fuel and the unit you
+measure it in*: litres or gallons, therms, ccf or cubic metres, pounds,
+kilograms or bags. Deliveries, tank size and rate are typed in that unit and
+the sensors show it.
 
 ## What to expect in the first week
 
@@ -178,34 +177,63 @@ to measure, not switching, fixed).
 A device only gets credited once it's learned or fixed. Until then its usage
 stays in the pattern layer or Other.
 
-### Boiler and oil
+### Heating system and fuel (boiler, furnace, pellet stove)
 
-For an oil (or gas) boiler with several heating zones, put all the zone
-thermostats under **Boiler zones** in the setup screen, not under Devices.
-The boiler then counts as one appliance that runs whenever any zone calls
-for heat. A thermostat listed in both places is only counted in the boiler.
+If you burn something to heat your home, put what calls for heat under
+**Heating system** in the setup screen, not under Devices. That can be:
+
+- the thermostats of an oil, gas or propane **boiler or furnace** (every zone
+  of a multi-zone system; the system counts as one appliance that runs
+  whenever any zone calls for heat), or
+- the **on/off switch** (or a binary sensor, input boolean or fan) of a
+  **pellet stove**, or of a furnace that has no thermostat in Home Assistant.
+
+A thermostat or switch listed in both places is only counted as the heating
+system. Then choose your **fuel and unit** (heating oil in gallons or litres,
+propane, natural gas in therms, ccf or cubic metres, or wood pellets in pounds,
+kilograms or 40 lb bags).
 
 You get:
 
 | Sensor | What it is |
 |---|---|
-| Boiler / Boiler power | Electricity for the burner motor and circulators |
-| Boiler heating hours | Running total of hours any zone called for heat |
-| Boiler oil used | Running total of gallons burned (estimate) |
-| Boiler oil energy | The same oil in kWh (1 gal ≈ 40.6 kWh), for the Energy dashboard's Gas slot |
-| Boiler oil since last delivery | Gallons burned since your last fill-up |
-| Boiler oil remaining | Tank size minus that (only if you enter a tank size) |
-| Boiler oil per heating hour | The rate behind the estimate, with how it was worked out |
+| Boiler / Boiler power | Electricity for the burner or blower, pumps and stove fans |
+| Boiler heating hours | Running total of hours the system was calling for heat |
+| Boiler *fuel* used | Running total of fuel burned, in your unit (an estimate) |
+| Boiler *fuel* energy | The same fuel in kWh, for the Energy dashboard's Gas slot |
+| Boiler *fuel* since last delivery | Fuel burned since your last fill-up or bill |
+| Boiler *fuel* remaining | Tank or storage size minus that (only if you enter a size) |
+| Boiler *fuel* per heating hour | The rate behind the estimate, with how it was worked out |
 
-**How the oil estimate works.** Oil burned = heating hours × gallons per
-heating hour. Enter your deliveries in the setup screen, one per line:
+(*fuel* is oil, propane, gas or pellets. The sensor IDs keep the word `oil`
+whatever the fuel, so existing dashboards keep working, and you can rename the
+heating system under **Heating system name**.)
+
+Energy contents are typical values: heating oil 40.6 kWh per gallon, propane
+26.8 kWh per gallon, natural gas 29.3 kWh per therm, pellets about 2.2 kWh per
+pound. Gas varies by region and pellets by brand, so treat the kWh figure as
+approximate.
+
+**Pellet stoves.** Fuel use depends on the burn level, not only the hours, so
+the estimate is rougher than for an oil burner. Run it for a few bag changes
+and it settles. Enter each purchase or bag change as a delivery (`2026-11-03:
+3 bags`). The electricity shown is the stove's average draw while it is on,
+including the igniter and fans.
+
+**Natural gas.** Bills cover a period rather than a delivery. Enter each bill
+as its date and the amount used in that period (`2026-11-03: 55 therms`); it is
+treated as the fuel burned since the previous entry.
+
+**How the fuel estimate works.** Fuel burned = heating hours × fuel per
+heating hour. Enter your deliveries in the setup screen, one per line, in
+the unit you chose:
 
 ```
 2026-10-14: 151.2
 2026-11-19: 138.7
 ```
 
-A fill-up's gallons are what was burned since the previous fill-up. Once two
+A fill-up's amount is what was burned since the previous fill-up. Once two
 deliveries bracket a stretch where heating hours were tracked (at least half
 of it), the rate is worked out from them. Each new delivery you add refines
 it. Until then, the oil sensors stay empty, unless you enter a rate yourself
@@ -245,9 +273,9 @@ sensors you want. Skip **Other**: Home Assistant already shows what's left as
 [`dashboards/load-detective.yaml`](dashboards/load-detective.yaml) is a ready
 made dashboard with three views: what's running now, daily trends by appliance,
 and what has been learned (with unknown loads and the Teach it buttons). It uses
-only built-in cards. If you set up Boiler zones, add
+only built-in cards. If you set up a Heating system, add
 [`dashboards/load-detective-boiler.yaml`](dashboards/load-detective-boiler.yaml)
-the same way as a second dashboard, for oil and heating hours.
+the same way as a second dashboard, for fuel and heating hours.
 
 1. Settings → Dashboards → Add dashboard → New dashboard from scratch.
 2. Open it, then ⋮ → Raw configuration editor.

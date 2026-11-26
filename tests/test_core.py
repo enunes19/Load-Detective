@@ -159,7 +159,7 @@ class DashboardTests(unittest.TestCase):
             self.skipTest("PyYAML not installed")
         for name, views in (
             ("load-detective.yaml", ["Now", "Trends", "Devices"]),
-            ("load-detective-boiler.yaml", ["Boiler"]),
+            ("load-detective-boiler.yaml", ["Heating"]),
         ):
             with open(os.path.join(ROOT, "dashboards", name)) as f:
                 doc = yaml.safe_load(f)

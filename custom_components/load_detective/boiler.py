@@ -14,19 +14,82 @@ from datetime import date, datetime, timedelta
 
 BOILER_ID = "load_detective.boiler"
 KWH_PER_GALLON = 40.6  # No. 2 heating oil, about 138,500 BTU per US gallon
+
+# Fuels a heating system can burn. Amounts are kept in the fuel's base unit
+# (gallons, therms, pounds); `units` says how many of each unit make one base unit.
+# Energy content is typical, not exact: gas varies by region and pellets by brand.
+HEAT_MODES = ("heating", "on")  # a thermostat "heating", or a stove/furnace switch "on"
+
+FUELS = {
+    "oil": {
+        "label": "oil", "base": "gal", "kwh_per_base": 40.6,  # No. 2 heating oil
+        "units": {"gal": 1.0, "L": 3.785411784},
+    },
+    "propane": {
+        "label": "propane", "base": "gal", "kwh_per_base": 26.8,  # about 91,500 BTU/gal
+        "units": {"gal": 1.0, "L": 3.785411784},
+    },
+    "gas": {
+        "label": "gas", "base": "therm", "kwh_per_base": 29.307,  # 1 therm = 100,000 BTU
+        "units": {"therm": 1.0, "ccf": 0.9643, "m3": 2.7311},
+    },
+    "pellets": {
+        "label": "pellets", "base": "lb", "kwh_per_base": 2.22,  # about 7,600 BTU/lb
+        "units": {"lb": 1.0, "kg": 0.45359237, "bag": 1 / 40},  # a bag is 40 lb
+    },
+}
+UNIT_LABELS = {"gal": "gal", "L": "L", "therm": "therm", "ccf": "ccf", "m3": "m³",
+               "lb": "lb", "kg": "kg", "bag": "bags"}
+DEFAULT_FUEL = "oil:gal"
+
+
+def fuel_spec(choice: str | None, legacy_unit: str | None = None) -> dict:
+    """Describe the chosen fuel and unit.
+
+    choice: "fuel:unit" such as "oil:L" or "pellets:bag". legacy_unit is the old
+    oil-only setting ("gal" or "L"), used when choice is missing. An unknown or
+    mismatched choice falls back to oil in gallons.
+    """
+    if not choice and legacy_unit in ("gal", "L"):
+        choice = f"oil:{legacy_unit}"
+    fuel, _sep, unit = (choice or DEFAULT_FUEL).partition(":")
+    info = FUELS.get(fuel)
+    if info is None or unit not in info["units"]:
+        fuel, unit = "oil", "gal"
+        info = FUELS["oil"]
+    return {
+        "choice": f"{fuel}:{unit}",
+        "fuel": fuel,
+        "label": info["label"],
+        "unit": unit,
+        "unit_label": UNIT_LABELS[unit],
+        "base": info["base"],
+        "per_base": info["units"][unit],  # typed units per base unit
+        "kwh_per_base": info["kwh_per_base"],
+    }
+
+
+def all_unit_factors() -> dict[str, float]:
+    """unit label -> typed units per base unit, for every fuel (used to read old totals)."""
+    out = {}
+    for info in FUELS.values():
+        for unit, per in info["units"].items():
+            out.setdefault(UNIT_LABELS[unit], per)
+    return out
 MIN_COVERAGE = 0.5  # need heating hours for at least half of a delivery period
 
 
 def merge_zones(zone_changes: dict[str, list]) -> list[tuple[float, str | None]]:
     """Combine each zone's (ts, mode) changes into boiler (ts, "on"/None) changes.
 
-    A zone is calling when its mode is "heating". The first change of each
+    A zone is calling when its mode is "heating" (a thermostat) or "on" (a switch,
+    such as a pellet stove's). The first change of each
     zone is its state at the start of the history.
     """
     events = []
     for eid, changes in zone_changes.items():
         for ts, mode in changes:
-            events.append((ts, eid, mode == "heating"))
+            events.append((ts, eid, mode in HEAT_MODES))
     events.sort(key=lambda e: e[0])
     calling: set[str] = set()
     out: list[tuple[float, str | None]] = []
@@ -171,7 +234,11 @@ def parse_deliveries(text: str, per_gallon: float = 1.0) -> list[tuple[date, flo
         if not sep:
             raise ValueError(line)
         amount = gallons.strip().lower()
-        for suffix in ("gallons", "gallon", "gal", "litres", "liters", "litre", "liter", "l"):
+        for suffix in (
+            "gallons", "gallon", "gal", "litres", "liters", "litre", "liter", "l",
+            "therms", "therm", "ccf", "m3", "m\u00b3", "pounds", "pound", "lbs", "lb",
+            "kg", "bags", "bag",
+        ):
             if amount.endswith(suffix):
                 amount = amount[: -len(suffix)]
                 break

@@ -11,7 +11,7 @@
       },
       "devices": {
         "title": "Devices to watch",
-        "description": "Everything on this screen is optional: the built-in appliance rules (water heater, dryer, cooking, coffee maker and more) work with no devices at all, and you can add devices later with the Configure button. Thermostats that report heating and cooling, and dehumidifiers, are already selected. Load Detective learns each device's wattage from how much your home's power jumps when it turns on or off. Lights under about 20 W usually can't be measured; give those a wattage below. For an oil or gas boiler with several zones, put all the zone thermostats under Boiler zones instead of Devices.",
+        "description": "Everything on this screen is optional: the built-in appliance rules (water heater, dryer, cooking, coffee maker and more) work with no devices at all, and you can add devices later with the Configure button. Thermostats that report heating and cooling, and dehumidifiers, are already selected. Load Detective learns each device's wattage from how much your home's power jumps when it turns on or off. Lights under about 20 W usually can't be measured; give those a wattage below. For an oil, gas or propane boiler or furnace, or a pellet stove, put its thermostats or on/off switch under Heating system instead of Devices; that also tracks heating hours and fuel use.",
         "data": {
           "devices": "Devices (each gets its own sensors)",
           "electric_appliances": "Which of these are electric? (untick a gas dryer or gas water heater and its rule is turned off)",
@@ -19,12 +19,12 @@
           "exclude": "Leave these out of the groups",
           "watts_text": "Known wattages, one per line (for example  media_player.tv: 110, or for bulbs on one switch  light.kitchen: 6 x 9  for six 9 W bulbs)",
           "learn_days": "Days of history to learn from at startup",
-          "boiler_zones": "Boiler zones: thermostats that call the same boiler (counted as one appliance)",
-          "boiler_name": "Boiler name",
-          "oil_unit": "Oil unit (gallons or litres)",
-          "oil_deliveries_text": "Oil deliveries, one per line (for example  2026-11-03: 142.5), in the unit chosen above",
-          "tank_gallons": "Oil tank size, in the unit chosen above (0 if unknown)",
-          "oil_rate": "Oil per heating hour, in the unit chosen above, if you know it (0 = learn from deliveries)"
+          "boiler_zones": "Heating system: thermostats or switches that call for heat (a boiler, furnace or pellet stove, counted as one appliance)",
+          "boiler_name": "Heating system name",
+          "fuel": "Fuel and the unit you measure it in",
+          "oil_deliveries_text": "Fuel deliveries or bills, one per line (for example  2026-11-03: 142.5), in the unit chosen above",
+          "tank_gallons": "Tank or storage size, in the unit chosen above (0 if unknown)",
+          "oil_rate": "Fuel per heating hour, in the unit chosen above, if you know it (0 = learn from deliveries)"
         },
         "sections": {
           "thresholds": {
@@ -49,7 +49,7 @@
     },
     "error": {
       "invalid_watts": "Each line must look like  light.porch: 9",
-      "invalid_deliveries": "Each line must look like  2026-11-03: 142.5  (date, then the amount in your chosen unit)",
+      "invalid_deliveries": "Each line must look like  2026-11-03: 142.5  (date, then the amount of fuel in your chosen unit)",
       "invalid_thresholds": "The detection thresholds don't make sense together: a minimum must be below its maximum, the coffee maker limit below the toaster oven limit, and the morning window must start before it ends.",
       "source_unavailable": "Home Assistant can't read this sensor right now. Pick another one, or try again once it shows a value.",
       "source_bad_unit": "This sensor doesn't report power in W or kW, so its numbers would be wrong. Pick a power sensor.",
@@ -71,12 +71,12 @@
           "exclude": "Leave these out of the groups",
           "watts_text": "Known wattages, one per line (for example  media_player.tv: 110, or for bulbs on one switch  light.kitchen: 6 x 9  for six 9 W bulbs)",
           "learn_days": "Days of history to learn from at startup",
-          "boiler_zones": "Boiler zones: thermostats that call the same boiler (counted as one appliance)",
-          "boiler_name": "Boiler name",
-          "oil_unit": "Oil unit (gallons or litres)",
-          "oil_deliveries_text": "Oil deliveries, one per line (for example  2026-11-03: 142.5), in the unit chosen above",
-          "tank_gallons": "Oil tank size, in the unit chosen above (0 if unknown)",
-          "oil_rate": "Oil per heating hour, in the unit chosen above, if you know it (0 = learn from deliveries)"
+          "boiler_zones": "Heating system: thermostats or switches that call for heat (a boiler, furnace or pellet stove, counted as one appliance)",
+          "boiler_name": "Heating system name",
+          "fuel": "Fuel and the unit you measure it in",
+          "oil_deliveries_text": "Fuel deliveries or bills, one per line (for example  2026-11-03: 142.5), in the unit chosen above",
+          "tank_gallons": "Tank or storage size, in the unit chosen above (0 if unknown)",
+          "oil_rate": "Fuel per heating hour, in the unit chosen above, if you know it (0 = learn from deliveries)"
         },
         "sections": {
           "thresholds": {
@@ -116,7 +116,7 @@
     },
     "no_hvac_action": {
       "title": "{entity} can't tell Load Detective when it is heating or cooling",
-      "description": "{entity} doesn't report an hvac_action attribute (heating, cooling, idle), so Load Detective can't see when it runs and learns nothing from it. Use Configure to remove it from the watched devices or boiler zones, or use a thermostat that reports hvac_action."
+      "description": "{entity} doesn't report an hvac_action attribute (heating, cooling, idle), so Load Detective can't see when it runs and learns nothing from it. Use Configure to remove it from the watched devices or heating system, or use a thermostat that reports hvac_action."
     },
     "source_negative": {
       "title": "Home power sensor goes below zero",

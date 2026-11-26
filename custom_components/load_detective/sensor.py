@@ -35,7 +35,6 @@ from homeassistant.const import (
     UnitOfEnergy,
     UnitOfPower,
     UnitOfTime,
-    UnitOfVolume,
 )
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
@@ -72,8 +71,9 @@ from .classifier import (
 )
 from .boiler import (
     BOILER_ID,
-    KWH_PER_GALLON,
-    LITRES_PER_GALLON,
+    HEAT_MODES,
+    all_unit_factors,
+    fuel_spec,
     add_hours,
     calibrate,
     merge_zones,
@@ -90,6 +90,7 @@ from .const import (
     CONF_EXCLUDE,
     CONF_GROUPS,
     CONF_ELECTRIC,
+    CONF_FUEL,
     CONF_LEARN_DAYS,
     CONF_NAMED_LOADS,
     CONF_OIL_UNIT,
@@ -414,7 +415,9 @@ class LoadDetective:
             for label, key in ((WATER_HEATER, "water_heater"), (DRYER, "dryer"))
             if key not in electric
         }
-        self.oil_unit = "L" if config.get(CONF_OIL_UNIT) == "L" else "gal"
+        # What the heating system burns, and the unit amounts are shown in. Amounts are
+        # kept internally in the fuel's base unit (gallons, therms or pounds).
+        self.fuel = fuel_spec(config.get(CONF_FUEL), config.get(CONF_OIL_UNIT))
         # Repairs notices currently shown, and when each problem was first seen.
         self._issues: set[str] = set()
         self._problem_since: dict[str, float] = {}
@@ -971,7 +974,7 @@ class LoadDetective:
         if mode is IGNORE:
             return
         self.zone_modes[eid] = mode
-        new = "on" if any(m == "heating" for m in self.zone_modes.values()) else None
+        new = "on" if any(m in HEAT_MODES for m in self.zone_modes.values()) else None
         changes = self.changes[BOILER_ID]
         prev = changes[-1][1] if changes else None
         if changes and new == prev:
@@ -1149,7 +1152,7 @@ class LoadDetective:
                     deltas["boiler:hours"] = hours
                     if rate:
                         deltas["boiler:oil"] = hours * rate
-                        deltas["boiler:oil_kwh"] = hours * rate * KWH_PER_GALLON
+                        deltas["boiler:oil_kwh"] = hours * rate * self.fuel["kwh_per_base"]
                 self._settled_ts = settle_ts
                 for cb in self._energy_listeners:
                     cb(deltas)
@@ -1213,25 +1216,38 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         entities.append(EnergySensor(*ctx, target, name, icon))
     if detective.has_boiler:
         bname = detective.boiler_name
+        fuel = detective.fuel["label"]
         entities.append(PowerSensor(*ctx, BOILER_ID, bname, "mdi:water-boiler"))
         entities.append(EnergySensor(*ctx, BOILER_ID, bname, "mdi:water-boiler"))
         entities += [
             TotalSensor(*ctx, "boiler:hours", f"{bname} heating hours", "mdi:timer-outline",
                         UnitOfTime.HOURS, SensorDeviceClass.DURATION),
-            TotalSensor(*ctx, "boiler:oil", f"{bname} oil used", "mdi:oil",
-                        UnitOfVolume.GALLONS, SensorDeviceClass.VOLUME,
-                        suggested_unit=UnitOfVolume.LITERS if detective.oil_unit == "L" else None),
-            TotalSensor(*ctx, "boiler:oil_kwh", f"{bname} oil energy", "mdi:fire",
+            TotalSensor(*ctx, "boiler:oil", f"{bname} {fuel} used", _FUEL_ICONS[detective.fuel["fuel"]],
+                        detective.fuel["unit_label"], _fuel_class(detective.fuel),
+                        fuel=detective.fuel),
+            TotalSensor(*ctx, "boiler:oil_kwh", f"{bname} {fuel} energy", "mdi:fire",
                         UnitOfEnergy.KILO_WATT_HOUR, SensorDeviceClass.ENERGY),
-            OilSensor(*ctx, "used_since_delivery", f"{bname} oil since last delivery"),
-            OilSensor(*ctx, "rate", f"{bname} oil per heating hour"),
+            OilSensor(*ctx, "used_since_delivery", f"{bname} {fuel} since last delivery"),
+            OilSensor(*ctx, "rate", f"{bname} {fuel} per heating hour"),
         ]
         if detective.tank_gallons:
-            entities.append(OilSensor(*ctx, "remaining", f"{bname} oil remaining"))
+            entities.append(OilSensor(*ctx, "remaining", f"{bname} {fuel} remaining"))
     async_add_entities(entities)
 
     entry.async_on_unload(detective.async_shutdown)
     entry.async_on_unload(async_at_started(hass, detective.async_start))
+
+
+_FUEL_ICONS = {"oil": "mdi:oil", "propane": "mdi:propane-tank", "gas": "mdi:fire", "pellets": "mdi:pine-tree-fire"}
+
+
+def _fuel_class(spec: dict, storage: bool = False):
+    """The Home Assistant device class that fits this fuel and unit, if there is one."""
+    if spec["fuel"] in ("oil", "propane") and spec["unit"] in ("gal", "L"):
+        return SensorDeviceClass.VOLUME_STORAGE if storage else SensorDeviceClass.VOLUME
+    if spec["fuel"] == "pellets" and spec["unit"] in ("lb", "kg"):
+        return SensorDeviceClass.WEIGHT
+    return None
 
 
 def _slug(target: str) -> str:
@@ -1491,13 +1507,14 @@ class TotalSensor(_Base, RestoreSensor):
     _attr_suggested_display_precision = 1
 
     def __init__(
-        self, detective, entry_id, title, target, name, icon, unit, device_class,
-        suggested_unit=None,
+        self, detective, entry_id, title, target, name, icon, unit, device_class, fuel=None,
     ) -> None:
         super().__init__(detective, entry_id, title)
-        if suggested_unit:
-            self._attr_suggested_unit_of_measurement = suggested_unit
         self._target = target
+        # The total is kept in base units (gallons, therms, pounds) and shown in the
+        # unit the user chose, so changing the unit later doesn't mix up the history.
+        self._scale = fuel["per_base"] if fuel else 1.0
+        self._fuel_unit = fuel["unit_label"] if fuel else None
         self._total = 0.0
         self._attr_name = name
         self._attr_icon = icon
@@ -1511,10 +1528,13 @@ class TotalSensor(_Base, RestoreSensor):
         last = await self.async_get_last_sensor_data()
         if last is not None and last.native_value is not None:
             try:
-                self._total = float(last.native_value)
+                value = float(last.native_value)
+                if self._fuel_unit:  # saved in whatever unit was chosen back then
+                    value /= all_unit_factors().get(last.native_unit_of_measurement, 1.0)
+                self._total = value
             except (TypeError, ValueError):
                 self._total = 0.0
-        self._attr_native_value = round(self._total, 3)
+        self._attr_native_value = round(self._total * self._scale, 3)
         self._d.add_energy_listener(self._add)
 
     @callback
@@ -1523,7 +1543,7 @@ class TotalSensor(_Base, RestoreSensor):
         if inc <= 0:
             return
         self._total += inc
-        self._attr_native_value = round(self._total, 3)
+        self._attr_native_value = round(self._total * self._scale, 3)
         self.async_write_ha_state()
 
 
@@ -1536,26 +1556,24 @@ class OilSensor(_Base):
         self._attr_name = name
         self._attr_unique_id = f"{self._uid_base}_boiler_oil_{field}"
         self.entity_id = f"sensor.{object_id(title, f'boiler_oil_{field}')}"
-        litres = detective.oil_unit == "L"
-        self._scale = LITRES_PER_GALLON if (field == "rate" and litres) else 1.0
-        if litres and field != "rate":
-            self._attr_suggested_unit_of_measurement = UnitOfVolume.LITERS
+        spec = detective.fuel
+        self._scale = spec["per_base"]
         if field == "rate":
-            self._attr_native_unit_of_measurement = "L/h" if litres else "gal/h"
+            self._attr_native_unit_of_measurement = f"{spec['unit_label']}/h"
             self._attr_icon = "mdi:speedometer"
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
             self._attr_suggested_display_precision = 2
         elif field == "remaining":
-            self._attr_native_unit_of_measurement = UnitOfVolume.GALLONS
-            self._attr_device_class = SensorDeviceClass.VOLUME_STORAGE
+            self._attr_native_unit_of_measurement = spec["unit_label"]
+            self._attr_device_class = _fuel_class(spec, storage=True)
             self._attr_state_class = SensorStateClass.MEASUREMENT
             self._attr_icon = "mdi:storage-tank-outline"
             self._attr_suggested_display_precision = 0
         else:
-            self._attr_native_unit_of_measurement = UnitOfVolume.GALLONS
-            self._attr_device_class = SensorDeviceClass.VOLUME
+            self._attr_native_unit_of_measurement = spec["unit_label"]
+            self._attr_device_class = _fuel_class(spec)
             self._attr_state_class = SensorStateClass.MEASUREMENT
-            self._attr_icon = "mdi:oil"
+            self._attr_icon = _FUEL_ICONS[spec["fuel"]]
             self._attr_suggested_display_precision = 1
 
     async def async_added_to_hass(self) -> None:

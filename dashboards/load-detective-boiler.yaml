@@ -1,25 +1,26 @@
-# Load Detective: boiler and oil dashboard
+# Load Detective: heating system and fuel dashboard
 #
-# Only for homes that set up Boiler zones in Load Detective. Add it the same way as
+# Only for homes that set up a Heating system in Load Detective (a boiler, furnace
+# or pellet stove). The sensor IDs keep the word "boiler" and "oil" whatever the fuel is. Add it the same way as
 # the main dashboard (Settings > Dashboards > Add dashboard, then paste this file in
 # the Raw configuration editor), or copy the single view below into the main one.
 
-title: Load Detective Boiler
+title: Load Detective Heating
 views:
   # ------------------------------------------------------------- BOILER
-  - title: Boiler
+  - title: Heating
     path: boiler
     icon: mdi:water-boiler
     cards:
       - type: entities
-        title: Oil
+        title: Fuel
         entities:
           - entity: sensor.load_detective_boiler_oil_remaining
-            name: Oil remaining
+            name: Fuel remaining
           - entity: sensor.load_detective_boiler_oil_used_since_delivery
             name: Burned since last delivery
           - entity: sensor.load_detective_boiler_oil
-            name: Total oil burned (tracked)
+            name: Total fuel burned (tracked)
           - entity: sensor.load_detective_boiler_hours
             name: Total heating hours
           - entity: sensor.load_detective_boiler_oil_rate
@@ -37,7 +38,7 @@ views:
             name: Heating hours
 
       - type: statistics-graph
-        title: Oil burned per day (gallons)
+        title: Fuel burned per day (in the unit you chose)
         chart_type: bar
         period: day
         days_to_show: 30
@@ -48,8 +49,8 @@ views:
             name: Gallons
 
       - type: history-graph
-        title: Boiler electricity (kW)
+        title: Heating system electricity (kW)
         hours_to_show: 24
         entities:
           - entity: sensor.load_detective_boiler_power
-            name: Boiler
+            name: Heating system

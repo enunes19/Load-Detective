@@ -132,37 +132,117 @@ class HarnessTests(unittest.TestCase):
             run(d.async_teach("dryer", 90))
         self.assertIn("isn't electric", str(ctx.exception))
 
-    def test_oil_in_litres(self):
+    def _fuel_sensors(self, fuel=None, **extra):
         s = self.sensor
-        d = self.detective(oil_unit="L", boiler_zones=["climate.z1"])
+        d = self.detective(boiler_zones=["climate.z1"], **({"fuel": fuel} if fuel else {}), **extra)
         ctx = (d, "e1", "Load Detective")
-        rate = s.OilSensor(*ctx, "rate", "Boiler oil per heating hour")
-        self.assertEqual(rate._attr_native_unit_of_measurement, "L/h")
-        d.oil = {"rate": 1.0, "calibrated_rate": 0.5}
-        rate.async_write_ha_state = lambda: None
-        rate._update()
-        self.assertAlmostEqual(rate._attr_native_value, 3.785, places=3)
-        used = s.OilSensor(*ctx, "used_since_delivery", "Boiler oil since delivery")
-        self.assertEqual(used._attr_suggested_unit_of_measurement, "LITERS")
-        gallons = self.detective(boiler_zones=["climate.z1"])
-        self.assertEqual(s.OilSensor(*(gallons, "e1", "Load Detective"), "rate", "x")._attr_native_unit_of_measurement, "gal/h")
+        rate = s.OilSensor(*ctx, "rate", "r")
+        used = s.OilSensor(*ctx, "used_since_delivery", "u")
+        left = s.OilSensor(*ctx, "remaining", "l")
+        for x in (rate, used, left):
+            x.async_write_ha_state = lambda: None
+        return d, rate, used, left
 
-    def test_setup_form_stores_oil_in_gallons_and_shows_it_in_the_chosen_unit(self):
+    def test_oil_in_litres(self):
+        d, rate, used, left = self._fuel_sensors("oil:L")
+        self.assertEqual(rate._attr_native_unit_of_measurement, "L/h")
+        d.oil = {"rate": 1.0, "calibrated_rate": 0.5, "used_since_delivery": 10.0}
+        rate._update()
+        used._update()
+        self.assertAlmostEqual(rate._attr_native_value, 3.785, places=3)
+        self.assertAlmostEqual(used._attr_native_value, 37.854, places=3)
+        self.assertEqual(used._attr_native_unit_of_measurement, "L")
+        self.assertEqual(used._attr_device_class, "VOLUME")
+
+    def test_old_oil_only_setting_still_works(self):
+        gallons = self.detective(boiler_zones=["climate.z1"])
+        self.assertEqual(gallons.fuel["choice"], "oil:gal")
+        old_litres = self.detective(boiler_zones=["climate.z1"], oil_unit="L")
+        self.assertEqual(old_litres.fuel["choice"], "oil:L")
+
+    def test_pellets_in_bags_and_gas_in_therms(self):
+        d, rate, used, left = self._fuel_sensors("pellets:bag")
+        self.assertEqual(rate._attr_native_unit_of_measurement, "bags/h")
+        d.oil = {"rate": 2.0, "used_since_delivery": 80.0, "remaining": 120.0}  # pounds inside
+        for x in (rate, used, left):
+            x._update()
+        self.assertAlmostEqual(rate._attr_native_value, 0.05)  # 2 lb/h = 0.05 bags/h
+        self.assertAlmostEqual(used._attr_native_value, 2.0)
+        self.assertAlmostEqual(left._attr_native_value, 3.0)
+        self.assertIsNone(used._attr_device_class)  # bags aren't a Home Assistant weight unit
+        _d, _r, kg, _l = self._fuel_sensors("pellets:kg")
+        self.assertEqual(kg._attr_device_class, "WEIGHT")
+        gas, grate, _u, _l = self._fuel_sensors("gas:ccf")
+        self.assertEqual(grate._attr_native_unit_of_measurement, "ccf/h")
+        self.assertEqual(gas.fuel["kwh_per_base"], 29.307)
+
+    def test_fuel_energy_content_follows_the_fuel(self):
+        flow = INSTALLED[1]("boiler")
+        kwh = {k: flow.fuel_spec(f"{k}:{u}")["kwh_per_base"] for k, u in
+               (("oil", "gal"), ("propane", "gal"), ("gas", "therm"), ("pellets", "lb"))}
+        self.assertEqual(kwh, {"oil": 40.6, "propane": 26.8, "gas": 29.307, "pellets": 2.22})
+        self.assertEqual(flow.fuel_spec("pellets:gal")["choice"], "oil:gal")  # mismatched: safe default
+        self.assertEqual(flow.fuel_spec("nonsense")["choice"], "oil:gal")
+
+    def test_a_total_saved_in_another_unit_is_converted(self):
+        s = self.sensor
+        d = self.detective(boiler_zones=["climate.z1"], fuel="oil:L")
+        total = s.TotalSensor(d, "e1", "Load Detective", "boiler:oil", "Oil used", "mdi:oil", "L",
+                              "VOLUME", fuel=d.fuel)
+
+        async def last():
+            return types.SimpleNamespace(native_value=378.5, native_unit_of_measurement="L")
+
+        total.async_get_last_sensor_data = last
+        total._d.add_energy_listener = lambda cb: None
+        run(total.async_added_to_hass())
+        self.assertAlmostEqual(total._total, 100.0, places=1)  # kept as gallons inside
+        self.assertAlmostEqual(total._attr_native_value, 378.5, places=1)
+        total.async_write_ha_state = lambda: None
+        total._add({"boiler:oil": 1.0})
+        self.assertAlmostEqual(total._attr_native_value, 382.285, places=2)
+        # the same saved total after switching the choice to gallons
+        d2 = self.detective(boiler_zones=["climate.z1"], fuel="oil:gal")
+        t2 = s.TotalSensor(d2, "e1", "Load Detective", "boiler:oil", "Oil used", "mdi:oil", "gal",
+                           "VOLUME", fuel=d2.fuel)
+        t2.async_get_last_sensor_data = last
+        t2._d.add_energy_listener = lambda cb: None
+        run(t2.async_added_to_hass())
+        self.assertAlmostEqual(t2._attr_native_value, 100.0, places=1)
+
+    def test_a_pellet_stove_on_a_switch_counts_as_heating(self):
+        d = self.detective(boiler_zones=["switch.pellet_stove"])
+        self.assertTrue(d.has_boiler)
+        d.pending = []
+        stove_on = ha_stub.State("on")
+        stove_on.last_updated = types.SimpleNamespace(timestamp=lambda: 1000.0)
+        d._handle_zone("switch.pellet_stove", stove_on)
+        self.assertEqual(d.changes["load_detective.boiler"][-1], (1000.0, "on"))
+        stove_off = ha_stub.State("off")
+        stove_off.last_updated = types.SimpleNamespace(timestamp=lambda: 5000.0)
+        d._handle_zone("switch.pellet_stove", stove_off)
+        self.assertEqual(d.changes["load_detective.boiler"][-1], (5000.0, None))
+
+    def test_setup_form_stores_fuel_in_base_units(self):
         flow = INSTALLED[1]("config_flow")
         form = {
-            "oil_unit": "L", "oil_deliveries_text": "2026-11-03: 378.5 L", "tank_gallons": 1135.6,
+            "fuel": "oil:L", "oil_deliveries_text": "2026-11-03: 378.5 L", "tank_gallons": 1135.6,
             "oil_rate": 3.785, "electric_appliances": ["dryer", "bogus"], "thresholds": {},
         }
         stored = flow._clean_devices(form)
-        self.assertEqual(stored["oil_unit"], "L")
+        self.assertEqual(stored["fuel"], "oil:L")
         self.assertAlmostEqual(stored["tank_gallons"], 300.0, places=1)
         self.assertAlmostEqual(stored["oil_rate"], 1.0, places=3)
         self.assertAlmostEqual(stored["oil_deliveries"][0][1], 100.0, places=1)
         self.assertEqual(stored["electric_appliances"], ["dryer"])
-        # and back again for display
-        self.assertEqual(flow._deliveries_to_text(stored["oil_deliveries"], flow._per_gallon("L")), "2026-11-03: 378.5")
+        self.assertEqual(flow._deliveries_to_text(stored["oil_deliveries"], flow._per_base("oil:L")), "2026-11-03: 378.5")
+        pellets = flow._clean_devices({"fuel": "pellets:bag", "oil_deliveries_text": "2026-11-03: 3 bags",
+                                       "tank_gallons": 2, "oil_rate": 0.05, "thresholds": {}})
+        self.assertAlmostEqual(pellets["oil_deliveries"][0][1], 120.0)  # pounds
+        self.assertAlmostEqual(pellets["tank_gallons"], 80.0)
+        self.assertAlmostEqual(pellets["oil_rate"], 2.0)
         default = flow._clean_devices({"thresholds": {}})
-        self.assertEqual(default["oil_unit"], "gal")
+        self.assertEqual(default["fuel"], "oil:gal")
         self.assertEqual(default["electric_appliances"], ["water_heater", "dryer"])
 
     def test_negative_source_readings_raise_a_repair_notice(self):

@@ -10,7 +10,7 @@ from homeassistant.core import callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 
-from .boiler import LITRES_PER_GALLON, parse_deliveries
+from .boiler import fuel_spec, parse_deliveries
 from .classifier import THRESHOLD_SPECS, Settings, clean_overrides, validate_overrides
 from .const import (
     CONF_BOILER_NAME,
@@ -18,6 +18,7 @@ from .const import (
     CONF_DEVICES,
     CONF_ELECTRIC,
     CONF_EXCLUDE,
+    CONF_FUEL,
     CONF_GROUPS,
     CONF_LEARN_DAYS,
     CONF_OIL_DELIVERIES,
@@ -39,8 +40,20 @@ from .suggest import best_power_sensor, source_problem, suggest_devices
 CONF_NAME = "name"
 CONF_WATTS_TEXT = "watts_text"
 CONF_DELIVERIES_TEXT = "oil_deliveries_text"
+HEATING_DOMAINS = ["climate", "switch", "binary_sensor", "input_boolean", "fan"]
 ELECTRIC_CHOICES = {"water_heater": "Water heater", "dryer": "Dryer"}
-OIL_UNITS = {"gal": "Gallons", "L": "Litres"}
+FUEL_CHOICES = {
+    "oil:gal": "Heating oil (gallons)",
+    "oil:L": "Heating oil (litres)",
+    "propane:gal": "Propane (gallons)",
+    "propane:L": "Propane (litres)",
+    "gas:therm": "Natural gas (therms)",
+    "gas:ccf": "Natural gas (ccf, hundreds of cubic feet)",
+    "gas:m3": "Natural gas (cubic metres)",
+    "pellets:lb": "Wood pellets (pounds)",
+    "pellets:kg": "Wood pellets (kilograms)",
+    "pellets:bag": "Wood pellets (40 lb bags)",
+}
 
 
 def _watts_to_text(watts: dict[str, float]) -> str:
@@ -75,13 +88,13 @@ def _text_to_watts(text: str) -> dict[str, float]:
     return out
 
 
-def _per_gallon(unit: str | None) -> float:
-    """How many of the chosen oil unit make one gallon."""
-    return LITRES_PER_GALLON if unit == "L" else 1.0
+def _per_base(choice: str | None) -> float:
+    """How many of the chosen unit make one base unit (a gallon, a therm, a pound)."""
+    return fuel_spec(choice)["per_base"]
 
 
-def _deliveries_to_text(deliveries, per_gallon: float = 1.0) -> str:
-    return "\n".join(f"{d}: {float(g) * per_gallon:.4g}" for d, g in sorted(deliveries))
+def _deliveries_to_text(deliveries, per_base: float = 1.0) -> str:
+    return "\n".join(f"{d}: {float(g) * per_base:.4g}" for d, g in sorted(deliveries))
 
 
 def _thresholds_schema(current: dict[str, Any]) -> vol.Schema:
@@ -106,8 +119,8 @@ def _devices_schema(defaults: dict[str, Any], in_gallons: bool = True) -> vol.Sc
     defaults: saved options (oil amounts stored as gallons, in_gallons=True) or the
     values the user just typed (already in their chosen unit, in_gallons=False).
     """
-    unit = defaults.get(CONF_OIL_UNIT) or "gal"
-    shown = _per_gallon(unit) if in_gallons else 1.0
+    fuel = fuel_spec(defaults.get(CONF_FUEL), defaults.get(CONF_OIL_UNIT))["choice"]
+    shown = _per_base(fuel) if in_gallons else 1.0
     deliveries_text = (
         _deliveries_to_text(defaults.get(CONF_OIL_DELIVERIES, []), shown)
         if in_gallons
@@ -166,16 +179,16 @@ def _devices_schema(defaults: dict[str, Any], in_gallons: bool = True) -> vol.Sc
             vol.Optional(
                 CONF_BOILER_ZONES, default=defaults.get(CONF_BOILER_ZONES, [])
             ): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="climate", multiple=True)
+                selector.EntitySelectorConfig(domain=HEATING_DOMAINS, multiple=True)
             ),
             vol.Optional(
                 CONF_BOILER_NAME,
                 default=defaults.get(CONF_BOILER_NAME, DEFAULT_BOILER_NAME),
             ): selector.TextSelector(),
-            vol.Optional(CONF_OIL_UNIT, default=unit): selector.SelectSelector(
+            vol.Optional(CONF_FUEL, default=fuel): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=[
-                        selector.SelectOptionDict(value=k, label=v) for k, v in OIL_UNITS.items()
+                        selector.SelectOptionDict(value=k, label=v) for k, v in FUEL_CHOICES.items()
                     ],
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
@@ -188,7 +201,7 @@ def _devices_schema(defaults: dict[str, Any], in_gallons: bool = True) -> vol.Sc
                 default=round(float(defaults.get(CONF_TANK_GALLONS) or 0) * shown, 1),
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=0, max=10000, step=1, mode=selector.NumberSelectorMode.BOX,
+                    min=0, max=100000, step=1, mode=selector.NumberSelectorMode.BOX,
                 )
             ),
             vol.Optional(
@@ -196,7 +209,7 @@ def _devices_schema(defaults: dict[str, Any], in_gallons: bool = True) -> vol.Sc
                 default=round(float(defaults.get(CONF_OIL_RATE) or 0) * shown, 3),
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=0, max=20, step=0.01, mode=selector.NumberSelectorMode.BOX,
+                    min=0, max=200, step=0.01, mode=selector.NumberSelectorMode.BOX,
                 )
             ),
             vol.Required(CONF_THRESHOLDS): section(
@@ -217,8 +230,8 @@ class BadThresholds(ValueError):
 
 def _clean_devices(user_input: dict[str, Any]) -> dict[str, Any]:
     """Turn form input into stored options. Raises ValueError on bad input."""
-    unit = user_input.get(CONF_OIL_UNIT) or "gal"
-    per = _per_gallon(unit)
+    fuel = fuel_spec(user_input.get(CONF_FUEL), user_input.get(CONF_OIL_UNIT))["choice"]
+    per = _per_base(fuel)
     try:
         deliveries = parse_deliveries(user_input.get(CONF_DELIVERIES_TEXT, ""), per)
     except ValueError as err:
@@ -232,7 +245,7 @@ def _clean_devices(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_BOILER_ZONES: list(user_input.get(CONF_BOILER_ZONES, [])),
         CONF_BOILER_NAME: (user_input.get(CONF_BOILER_NAME) or DEFAULT_BOILER_NAME).strip(),
         CONF_OIL_DELIVERIES: [[d.isoformat(), g] for d, g in deliveries],
-        CONF_OIL_UNIT: unit,
+        CONF_FUEL: fuel,
         CONF_TANK_GALLONS: float(user_input.get(CONF_TANK_GALLONS) or 0) / per,
         CONF_OIL_RATE: float(user_input.get(CONF_OIL_RATE) or 0) / per,
         CONF_ELECTRIC: [

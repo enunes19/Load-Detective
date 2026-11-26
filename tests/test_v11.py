@@ -209,6 +209,36 @@ class DifferentHomesTests(unittest.TestCase):
             B.parse_deliveries("2026-11-03: -5 L", per)
 
 
+class FuelTests(unittest.TestCase):
+    B = pkg_module("boiler")
+
+    def test_every_fuel_unit_parses_and_converts(self):
+        B = self.B
+        cases = {
+            "pellets:bag": ("2026-11-03: 3 bags", 120.0),
+            "pellets:kg": ("2026-11-03: 100 kg", 220.46),
+            "pellets:lb": ("2026-11-03: 200 lbs", 200.0),
+            "gas:therm": ("2026-11-03: 55 therms", 55.0),
+            "gas:ccf": ("2026-11-03: 100 ccf", 103.7),
+            "gas:m3": ("2026-11-03: 100 m3", 36.6),
+            "propane:gal": ("2026-11-03: 120 gal", 120.0),
+            "propane:L": ("2026-11-03: 454 L", 119.9),
+        }
+        for choice, (text, base) in cases.items():
+            got = B.parse_deliveries(text, B.fuel_spec(choice)["per_base"])[0][1]
+            self.assertAlmostEqual(got, base, delta=base * 0.01, msg=choice)
+
+    def test_a_switch_that_is_on_counts_like_a_thermostat_that_is_heating(self):
+        B = self.B
+        changes = B.merge_zones({"switch.stove": [(100, "on"), (200, None)], "climate.z": [(150, "heating"), (300, "idle")]})
+        self.assertEqual(changes, [(100, "on"), (300, None)])
+
+    def test_unit_factors_cover_all_units(self):
+        factors = self.B.all_unit_factors()
+        for unit in ("gal", "L", "therm", "ccf", "m\u00b3", "lb", "kg", "bags"):
+            self.assertIn(unit, factors)
+
+
 class RenameTests(unittest.TestCase):
     DATA = {"source": "sensor.home_load"}
     OPTIONS = {
