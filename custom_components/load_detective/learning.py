@@ -48,6 +48,25 @@ class DeviceModel:
     # before is a random moment of the run, and average them instead of
     # taking the median.
     average_off_steps: bool = False
+    # Switches up to this time (epoch seconds) have already been looked at, so
+    # relearning from history after a restart skips them instead of counting twice.
+    until: float = 0.0
+
+    def to_record(self) -> dict:
+        """What gets saved between restarts."""
+        return {"deltas": [round(d, 4) for d in self.deltas], "until": self.until}
+
+    def load_record(self, record) -> None:
+        """Restore from to_record(); ignores anything that doesn't look right."""
+        if not isinstance(record, dict):
+            return
+        try:
+            deltas = [float(x) for x in record.get("deltas", [])]
+            until = float(record.get("until", 0.0))
+        except (TypeError, ValueError):
+            return
+        self.deltas = deltas[-MAX_DELTAS:]
+        self.until = until
 
     def add(self, delta: float) -> None:
         self.deltas.append(delta)
@@ -175,6 +194,9 @@ def learn(times, values, transitions: list[Transition], models: dict[str, Device
         model = models.get(tr.key)
         if model is None:
             continue
+        if tr.ts <= model.until:
+            continue  # already learned from this switch before the restart
+        model.until = max(model.until, tr.ts)
         if model.average_off_steps and tr.turned_on:
             continue
         step = measure(times, values, t0, tr, all_ts)

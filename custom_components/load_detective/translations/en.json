@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Load Detective",
-        "description": "Pick the sensor that reports your whole home's power use (for a Powerwall, the home load / load power sensor). Any sensor that reads in W or kW and covers the whole house works.",
+        "description": "Pick the sensor that reports your whole home's power use. The most likely one is already selected; check it is the whole house, not just solar, battery or one circuit. For a Powerwall, use the home load / load power sensor. Any sensor that reads in W or kW works.",
         "data": {
           "source": "Home power sensor",
           "name": "Name"
@@ -11,7 +11,7 @@
       },
       "devices": {
         "title": "Devices to watch",
-        "description": "Everything on this screen is optional: the built-in appliance rules (water heater, dryer, cooking, coffee maker and more) work with no devices at all, and you can add devices later with the Configure button. Load Detective learns each device's wattage from how much your home's power jumps when it turns on or off. Lights under about 20 W usually can't be measured; give those a wattage below. For an oil or gas boiler with several zones, put all the zone thermostats under Boiler zones instead of Devices.",
+        "description": "Everything on this screen is optional: the built-in appliance rules (water heater, dryer, cooking, coffee maker and more) work with no devices at all, and you can add devices later with the Configure button. Thermostats that report heating and cooling, and dehumidifiers, are already selected. Load Detective learns each device's wattage from how much your home's power jumps when it turns on or off. Lights under about 20 W usually can't be measured; give those a wattage below. For an oil or gas boiler with several zones, put all the zone thermostats under Boiler zones instead of Devices.",
         "data": {
           "devices": "Devices (each gets its own sensors)",
           "groups": "Whole groups (one combined sensor each)",
@@ -48,7 +48,9 @@
     "error": {
       "invalid_watts": "Each line must look like  light.porch: 9",
       "invalid_deliveries": "Each line must look like  2026-11-03: 142.5  (date, then gallons)",
-      "invalid_thresholds": "The detection thresholds don't make sense together: a minimum must be below its maximum, the coffee maker limit below the toaster oven limit, and the morning window must start before it ends."
+      "invalid_thresholds": "The detection thresholds don't make sense together: a minimum must be below its maximum, the coffee maker limit below the toaster oven limit, and the morning window must start before it ends.",
+      "source_unavailable": "Home Assistant can't read this sensor right now. Pick another one, or try again once it shows a value.",
+      "source_bad_unit": "This sensor doesn't report power in W or kW, so its numbers would be wrong. Pick a power sensor."
     },
     "abort": {
       "already_configured": "Load Detective is already set up for this sensor."
@@ -110,6 +112,26 @@
     "no_hvac_action": {
       "title": "{entity} can't tell Load Detective when it is heating or cooling",
       "description": "{entity} doesn't report an hvac_action attribute (heating, cooling, idle), so Load Detective can't see when it runs and learns nothing from it. Use Configure to remove it from the watched devices or boiler zones, or use a thermostat that reports hvac_action."
+    }
+  },
+  "services": {
+    "teach_appliance": {
+      "name": "Teach an appliance",
+      "description": "Run the appliance, then call this. Load Detective finds that run in the last few minutes of your home power readings and adjusts its rules so it is recognised from then on. It only changes anything if the appliance wasn't being recognised already.",
+      "fields": {
+        "appliance": {
+          "name": "Appliance",
+          "description": "Which appliance just ran."
+        },
+        "minutes": {
+          "name": "Look back",
+          "description": "How many minutes of readings to search. The whole run should fit inside this."
+        },
+        "entry_id": {
+          "name": "Entry",
+          "description": "Only needed if you have more than one Load Detective set up."
+        }
+      }
     }
   }
 }

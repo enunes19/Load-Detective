@@ -1,0 +1,24 @@
+teach_appliance:
+  fields:
+    appliance:
+      required: true
+      selector:
+        select:
+          options:
+            - value: dryer
+              label: Dryer
+            - value: water_heater
+              label: Water heater element
+    minutes:
+      required: false
+      default: 90
+      selector:
+        number:
+          min: 15
+          max: 360
+          unit_of_measurement: min
+          mode: box
+    entry_id:
+      required: false
+      selector:
+        text:

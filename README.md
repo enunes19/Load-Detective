@@ -36,9 +36,13 @@ so other homes' appliances may need different thresholds.
 ## Set up
 
 1. **Settings → Devices & services → Add integration → Load Detective.**
-2. Pick the home power sensor. For a Powerwall that's the home load sensor
+2. Pick the home power sensor. Load Detective suggests the one that looks like
+   a whole-home sensor (names with home, house, load or total score well; solar,
+   battery and grid sensors don't) and refuses a sensor that is unavailable or
+   isn't a power sensor. For a Powerwall that's the home load sensor
    (the Tesla integration names it like `sensor.<site name>_load_power`).
-3. Pick the devices to watch. Everything on this screen is optional: the
+3. Pick the devices to watch. Thermostats that report `hvac_action` and
+   dehumidifiers are pre-selected; untick any you don't want. Everything on this screen is optional: the
    built-in appliance rules work with no devices at all, and you can add
    devices later with **Configure**.
    - **Devices:** each gets its own sensors. Thermostats get three: heating,
@@ -50,9 +54,20 @@ so other homes' appliances may need different thresholds.
      [Tuning the pattern rules](#tuning-the-pattern-rules).
 
 To change the list later, use the integration's **Configure** button.
-Learning restarts from history when you do.
+What was learned is saved and kept across restarts, reloads and Configure
+changes, so learning does not start over.
 
-All sensors appear under one **Load Detective** device.
+All sensors appear under one **Load Detective** device. The **Other** sensors
+(whatever isn't explained) are hidden from generated dashboards by default,
+and **Learned devices** is a diagnostic entity. Both still work and can be
+shown from their entity settings.
+
+### If you rename an entity
+
+Renaming the home power sensor, a watched device or a boiler zone updates
+Load Detective's saved setup automatically. A renamed watched device keeps
+what was learned. Its own power and energy sensors are recreated under the new
+name, though, so that device's energy total starts again.
 
 ### Sensor names
 
@@ -269,6 +284,25 @@ python3 tools/backtest.py history.csv --set dryer_min_minutes=20 --set burst_on_
 `--set` tries a threshold without touching Home Assistant, using the same names
 as the setup screen (the list is `THRESHOLD_SPECS` in `classifier.py`). Run the
 tests with `python3 -m unittest discover tests`; they need no Home Assistant.
+
+## Teach it
+
+If your dryer or water heater isn't recognised, run it, then call the service
+`load_detective.teach_appliance` (or press the **Teach** buttons on the
+dashboard's Devices view) while it is running or just after it finishes:
+
+```yaml
+action: load_detective.teach_appliance
+data:
+  appliance: dryer   # or water_heater
+  minutes: 90        # how far back to look (15 to 360)
+```
+
+Load Detective measures that cycle and adjusts the rule's thresholds for your
+home. It only acts if the appliance isn't already recognised in that window,
+the dryer rule is only ever loosened, and every value stays inside the ranges
+of the Configure screen, where you can see or undo it. If it can't find a
+clear cycle, it says why. Energy already counted isn't revised.
 
 ## Troubleshooting and diagnostics
 

@@ -59,9 +59,13 @@ from .classifier import (
     LABELS,
     OTHER,
     STEP_S,
+    TEACHABLE,
     classify,
+    detects,
     resample,
     settings_from_overrides,
+    teach_thresholds,
+    validate_overrides,
 )
 from .boiler import (
     BOILER_ID,
@@ -92,6 +96,7 @@ from .const import (
 )
 from .learning import DeviceModel, LEARNED, FIXED, Transition, learn, measure, on_series
 from .naming import object_id
+from .renames import rename_model_keys
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -296,6 +301,24 @@ def _run_job(samples, now_ts, settings, intervals, kw_by_key, ready, all_ts, boi
     return times, values, out, events, dev_power, steps, boiler_on
 
 
+def _teach_job(samples, now_ts, minutes, appliance, current):
+    """Executor: find the appliance's most recent run and derive thresholds from it."""
+    times, values = resample(samples, now_ts - minutes * 60, now_ts)
+    hours = [
+        dt_util.as_local(datetime.fromtimestamp(t, tz=timezone.utc)).hour for t in times
+    ]
+    label = TEACHABLE[appliance]
+    if detects(label, values, hours, current):
+        return {"changed": False, "overrides": {}, "found": None, "label": label}
+    taught = teach_thresholds(appliance, values)
+    merged = {**current, **taught["overrides"]}
+    if validate_overrides(merged):
+        raise ValueError("The thresholds I worked out don't fit with your other settings. Please download diagnostics and open an issue.")
+    if not detects(label, values, hours, merged):
+        raise ValueError("Even with adjusted thresholds I can't pick that run out. Please download diagnostics and open an issue.")
+    return {"changed": True, **taught}
+
+
 # --------------------------------------------------------------------------
 # Coordinator
 
@@ -416,9 +439,7 @@ class LoadDetective:
             for eid in members:
                 self._add_entity(eid)
 
-        stored = await self._store.async_load()
-        if isinstance(stored, dict) and isinstance(stored.get("daily"), dict):
-            self.heat.update(stored)
+        self._restore(await self._store.async_load())
         self._welcome()
         await self._async_backfill()
         if self.stopped:  # unloaded while history was loading
@@ -636,8 +657,29 @@ class LoadDetective:
         self._settled_ts = end
         self._save()
 
+    def _payload(self) -> dict:
+        """Everything kept between restarts: heating hours, flags and learned wattages."""
+        return {
+            **self.heat,
+            "models": {k: m.to_record() for k, m in self.models.items() if m.deltas or m.until},
+        }
+
     def _save(self) -> None:
-        self._store.async_delay_save(lambda: self.heat, 60)
+        self._store.async_delay_save(self._payload, 60)
+
+    def _restore(self, stored) -> None:
+        """Load the saved heating hours and learned wattages."""
+        if not isinstance(stored, dict):
+            return
+        records = stored.get("models")
+        rest = {k: v for k, v in stored.items() if k != "models"}
+        if isinstance(rest.get("daily"), dict):
+            self.heat.update(rest)
+        if isinstance(records, dict):
+            for key, record in records.items():
+                model = self.models.get(key)
+                if model is not None:  # devices no longer watched are dropped
+                    model.load_record(record)
 
     def _update_oil(self) -> None:
         """Recompute the oil rate and the since-delivery figures."""
@@ -736,6 +778,32 @@ class LoadDetective:
         self._energy_listeners.clear()
         self._clear_issues()
 
+    async def async_shutdown(self) -> None:
+        """Stop, then save what was learned before a reload's new instance reads it."""
+        was_running = self.started
+        self.async_stop()
+        if was_running:
+            await self._store.async_save(self._payload())
+
+    def rename_entity(self, old: str, new: str) -> None:
+        """Move learned data to a renamed device so a reload keeps it."""
+        for old_key, new_key in rename_model_keys(list(self.models), old, new).items():
+            model = self.models.pop(old_key)
+            model.key = new_key
+            self.models[new_key] = model
+
+    async def async_teach(self, appliance: str, minutes: int) -> dict:
+        """Calibrate the water heater or dryer rule from the cycle in the last `minutes`.
+
+        Returns {"changed": bool, "overrides": {...}, "found": {...}, "label": "..."}.
+        Raises ValueError with a message for the user when it can't be done.
+        """
+        now_ts = time.time()
+        result = await self.hass.async_add_executor_job(
+            _teach_job, list(self.samples), now_ts, minutes, appliance, self.thresholds
+        )
+        return result
+
     async def async_refresh(self) -> None:
         if self._running or not self.started or self.stopped:
             return
@@ -785,6 +853,12 @@ class LoadDetective:
         for key, step in steps:
             if step is not None and key in self.models:
                 self.models[key].add(step)
+        if ready:
+            for tr in ready:
+                model = self.models.get(tr.key)
+                if model is not None:
+                    model.until = max(model.until, tr.ts)
+            self._save()  # learned wattages survive a restart
 
         last = len(values) - 1
         while last >= 0 and values[last] is None:
@@ -917,7 +991,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             entities.append(OilSensor(*ctx, "remaining", f"{bname} oil remaining"))
     async_add_entities(entities)
 
-    entry.async_on_unload(detective.async_stop)
+    entry.async_on_unload(detective.async_shutdown)
     entry.async_on_unload(async_at_started(hass, detective.async_start))
 
 
@@ -966,6 +1040,10 @@ class _ApplianceBase(_Base):
         self._watched = watched
         self._attr_name = f"{name}{self._suffix}"
         self._attr_icon = icon
+        if target == OTHER:
+            # Home Assistant already shows what's left as "untracked", so keep the
+            # leftovers out of automatically generated dashboards. Still usable.
+            self._attr_entity_registry_visible_default = False
 
     def _refresh_name(self) -> None:
         if not self._watched or self.hass is None:
@@ -1079,6 +1157,7 @@ class LearnedDevicesSensor(_Base):
 
     _attr_icon = "mdi:school-outline"
     _attr_native_unit_of_measurement = "devices"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, detective, entry_id, title) -> None:
         super().__init__(detective, entry_id, title)

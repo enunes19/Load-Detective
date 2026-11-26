@@ -32,6 +32,7 @@ from .const import (
     GROUP_DOMAINS,
     WATCH_DOMAINS,
 )
+from .suggest import best_power_sensor, source_problem, suggest_devices
 
 CONF_NAME = "name"
 CONF_WATTS_TEXT = "watts_text"
@@ -188,25 +189,52 @@ class LoadDetectiveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
 
-    async def async_step_user(self, user_input=None):
-        if user_input is not None:
-            await self.async_set_unique_id(user_input[CONF_SOURCE])
-            self._abort_if_unique_id_configured()
-            self._data = {
-                CONF_SOURCE: user_input[CONF_SOURCE],
-                CONF_NAME: user_input.get(CONF_NAME) or DEFAULT_NAME,
-            }
-            return await self.async_step_devices()
+    def _power_candidates(self):
+        """(entity_id, name, unit, state) for every power sensor Home Assistant has."""
+        out = []
+        for st in self.hass.states.async_all("sensor"):
+            if st.attributes.get("device_class") == "power":
+                out.append((
+                    st.entity_id,
+                    st.attributes.get("friendly_name") or "",
+                    st.attributes.get("unit_of_measurement"),
+                    st.state,
+                ))
+        return out
 
+    async def async_step_user(self, user_input=None):
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            chosen = self.hass.states.get(user_input[CONF_SOURCE])
+            problem = source_problem(
+                chosen.state if chosen else None,
+                chosen.attributes.get("unit_of_measurement") if chosen else None,
+            )
+            if problem:
+                errors[CONF_SOURCE] = problem
+            else:
+                await self.async_set_unique_id(user_input[CONF_SOURCE])
+                self._abort_if_unique_id_configured()
+                self._data = {
+                    CONF_SOURCE: user_input[CONF_SOURCE],
+                    CONF_NAME: user_input.get(CONF_NAME) or DEFAULT_NAME,
+                }
+                return await self.async_step_devices()
+
+        # Pre-fill the sensor that looks most like a whole-home reading.
+        suggested = (user_input or {}).get(CONF_SOURCE) or best_power_sensor(self._power_candidates())
+        source_key = (
+            vol.Required(CONF_SOURCE, default=suggested) if suggested else vol.Required(CONF_SOURCE)
+        )
         schema = vol.Schema(
             {
-                vol.Required(CONF_SOURCE): selector.EntitySelector(
+                source_key: selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="sensor", device_class="power")
                 ),
                 vol.Optional(CONF_NAME, default=DEFAULT_NAME): selector.TextSelector(),
             }
         )
-        return self.async_show_form(step_id="user", data_schema=schema)
+        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
     async def async_step_devices(self, user_input=None):
         errors: dict[str, str] = {}
@@ -223,11 +251,24 @@ class LoadDetectiveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return self.async_create_entry(
                     title=self._data[CONF_NAME], data=self._data, options=options
                 )
+        if user_input is None:
+            # First visit: pre-select thermostats and dehumidifiers worth watching.
+            defaults: dict[str, Any] = {CONF_DEVICES: self._suggested_devices()}
+        else:
+            defaults = user_input
         return self.async_show_form(
             step_id="devices",
-            data_schema=_devices_schema(user_input or {}),
+            data_schema=_devices_schema(defaults),
             errors=errors,
         )
+
+    def _suggested_devices(self) -> list[str]:
+        found = [
+            (st.entity_id, dict(st.attributes))
+            for domain in ("climate", "humidifier")
+            for st in self.hass.states.async_all(domain)
+        ]
+        return suggest_devices(found)
 
     @staticmethod
     @callback

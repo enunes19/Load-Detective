@@ -135,6 +135,114 @@ def settings_from_overrides(overrides) -> Settings:
     return Settings(**clean_overrides(overrides))
 
 
+# Appliances the "teach" service can calibrate: the ones whose size differs from
+# house to house. (Cooking, coffee maker and toaster oven depend on timing, which
+# is in the setup screen.)
+TEACHABLE = {"water_heater": WATER_HEATER, "dryer": DRYER}
+
+
+def _clamp(value, low, high):
+    return max(low, min(high, value))
+
+
+def teach_thresholds(appliance: str, values) -> dict:
+    """Work out thresholds from the most recent run of an appliance.
+
+    values: whole-home kW on the STEP_S grid (None = missing) covering a window in
+    which the appliance ran once. Returns {"overrides": {...}, "found": {...}}, or
+    raises ValueError with a message the user can act on.
+    """
+    if appliance not in TEACHABLE:
+        raise ValueError(f"I can only be taught: {', '.join(TEACHABLE)}")
+    present = [v for v in values if v is not None]
+    if len(present) < 20:
+        raise ValueError("There isn't enough recent data from the home power sensor yet.")
+    base = _pct(present, 0.1)
+    defaults = Settings()
+    if appliance == "water_heater":
+        return _teach_water_heater(values, base)
+    return _teach_dryer(values, base, defaults)
+
+
+def _teach_water_heater(values, base) -> dict:
+    hot = [v is not None and v - base >= 1.5 for v in values]
+    runs = _runs(hot, merge_gap=2)
+    if not runs:
+        raise ValueError("I didn't see a steady jump in power in that window. Try again while the water heater is heating.")
+    a, b = max(runs, key=lambda r: r[1] - r[0])
+    minutes = (b - a + 1) * STEP_S / 60
+    if minutes < 5:
+        raise ValueError(f"The longest steady jump was only {minutes:.0f} minutes. The water heater element needs to run at least 5.")
+    seg = [v for v in values[a:b + 1] if v is not None]
+    floor = _pct(seg, 0.2)
+    step = floor - base
+    if step < 1.0:
+        raise ValueError("The power in that window wasn't steady, which looks like a dryer or something that cycles. Try again while only the water heater is heating.")
+    if not 1.0 <= step <= 10.0:
+        raise ValueError(f"The step I measured ({step:.1f} kW) is outside what I can use. Try again while only the water heater is changing.")
+    if _pct(seg, 0.9) - floor > 0.5 * step:
+        raise ValueError("That jump wasn't steady, so it doesn't look like a heating element. Try a quieter moment.")
+    lo, hi = THRESHOLD_SPECS["wh_min_kw"][:2]
+    lo2, hi2 = THRESHOLD_SPECS["wh_max_kw"][:2]
+    overrides = {
+        "wh_min_kw": round(_clamp(step * 0.8, lo, hi), 1),
+        "wh_max_kw": round(_clamp(step * 1.2, lo2, hi2), 1),
+    }
+    return {
+        "overrides": overrides,
+        "found": {"step_kw": round(step, 2), "minutes": round(minutes, 1)},
+        "label": WATER_HEATER,
+    }
+
+
+def _teach_dryer(values, base, defaults) -> dict:
+    edges = []
+    prev = None
+    for i, v in enumerate(values):
+        if v is None:
+            prev = None
+            continue
+        if prev is not None and abs(v - prev) >= 1.0:
+            edges.append((i, abs(v - prev)))
+        prev = v
+    clusters, cur = [], []
+    for e in edges:
+        if cur and e[0] - cur[-1][0] > 12:  # more than 6 minutes quiet starts a new run
+            clusters.append(cur)
+            cur = []
+        cur.append(e)
+    if cur:
+        clusters.append(cur)
+    best = max(clusters, key=len, default=[])
+    if len(best) < 4:
+        raise ValueError("I didn't see the dryer's on/off swings in that window. Try again right after a dryer cycle.")
+    first, last = best[0][0], best[-1][0]
+    minutes = (last - first + 1) * STEP_S / 60
+    if minutes < 10:
+        raise ValueError(f"The swings only lasted {minutes:.0f} minutes. Teach it after a full dryer cycle.")
+    span = [v for v in values[first - 1 if first else 0:last + 1] if v is not None]
+    peak = max(span) - base
+    sizes = sorted(size for _i, size in best)
+    swing = sizes[len(sizes) // 2]
+    # Only ever loosen the defaults: a bigger dryer already works with them.
+    overrides = {
+        "dryer_edge_kw": round(max(0.5, min(defaults.dryer_edge_kw, swing * 0.6)), 1),
+        "dryer_min_peak_kw": round(max(1.0, min(defaults.dryer_min_peak_kw, peak * 0.8)), 1),
+        "dryer_min_minutes": float(round(max(5.0, min(defaults.dryer_min_minutes, minutes * 0.6)))),
+    }
+    return {
+        "overrides": overrides,
+        "found": {"swing_kw": round(swing, 2), "peak_kw": round(peak, 2), "minutes": round(minutes, 1)},
+        "label": DRYER,
+    }
+
+
+def detects(label: str, values, hours, overrides) -> bool:
+    """True if the pattern rules, with these thresholds, find an event of this label."""
+    _out, events = classify(values, hours, settings_from_overrides(overrides))
+    return any(e["label"] == label for e in events)
+
+
 def grid_payload(samples, start_ts, end_ts) -> dict:
     """Compact export of a sensor's history: a regular grid of kW values.
 

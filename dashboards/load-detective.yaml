@@ -149,6 +149,32 @@ views:
           {% else %}
           No watched devices yet. Add some under Configure on the Load Detective integration.
           {% endif %}
+      - type: markdown
+        title: Teach it
+        content: >-
+          If your dryer or water heater isn't recognised, run it, then press the
+          matching button while it is still running or just after it finishes.
+          Load Detective looks at the last 90 minutes and adjusts its rule for your home.
+      - type: horizontal-stack
+        cards:
+          - type: button
+            name: "Teach: dryer"
+            icon: mdi:tumble-dryer
+            tap_action:
+              action: perform-action
+              perform_action: load_detective.teach_appliance
+              data:
+                appliance: dryer
+                minutes: 90
+          - type: button
+            name: "Teach: water heater"
+            icon: mdi:water-boiler
+            tap_action:
+              action: perform-action
+              perform_action: load_detective.teach_appliance
+              data:
+                appliance: water_heater
+                minutes: 90
 
   # ------------------------------------------------------------- BOILER
   # Delete this whole view if you did not set up Boiler zones.
