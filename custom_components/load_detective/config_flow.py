@@ -21,6 +21,8 @@ from .const import (
     CONF_FUEL,
     CONF_GROUPS,
     CONF_LEARN_DAYS,
+    CONF_MEASURED,
+    CONF_NETWORK,
     CONF_OIL_DELIVERIES,
     CONF_OIL_RATE,
     CONF_OIL_UNIT,
@@ -128,6 +130,8 @@ def _thresholds_schema(current: dict[str, Any]) -> vol.Schema:
 
 
 SECTION_DEVICES = "devices"  # the entity list inside each device section
+SECTION_NETWORK = "network"  # always-on gear: its own saved list, any kind of entity
+SECTION_MEASURED = "measured"  # power sensors that report their own watts
 SIMPLE_SECTIONS = ("grouping", "heating", "learning")  # sections of ordinary fields
 
 
@@ -143,6 +147,9 @@ def _flatten(user_input: dict[str, Any]) -> dict[str, Any]:
     for key, value in user_input.items():
         if key in DEVICE_SECTIONS and isinstance(value, dict):
             devices.extend(d for d in value.get(SECTION_DEVICES, []) if d not in devices)
+        elif key in (SECTION_NETWORK, SECTION_MEASURED) and isinstance(value, dict):
+            conf = CONF_NETWORK if key == SECTION_NETWORK else CONF_MEASURED
+            flat[conf] = [d for d in value.get(SECTION_DEVICES, [])]
         elif key in SIMPLE_SECTIONS and isinstance(value, dict):
             flat.update(value)
         else:
@@ -193,6 +200,30 @@ def _devices_schema(defaults: dict[str, Any], in_gallons: bool = True, first_run
     for key in DEVICE_SECTIONS:
         k, sec = _device_section(key, parts[key], expand=first_run and key == "hvac")
         fields[k] = sec
+    network = list(defaults.get(CONF_NETWORK, []))
+    fields[vol.Optional(SECTION_NETWORK)] = section(
+        vol.Schema(
+            {
+                vol.Optional(SECTION_DEVICES, default=network): selector.EntitySelector(
+                    selector.EntitySelectorConfig(multiple=True)
+                )
+            }
+        ),
+        {"collapsed": not network},
+    )
+    measured = list(defaults.get(CONF_MEASURED, []))
+    fields[vol.Optional(SECTION_MEASURED)] = section(
+        vol.Schema(
+            {
+                vol.Optional(SECTION_DEVICES, default=measured): selector.EntitySelector(
+                    selector.EntitySelectorConfig(
+                        domain="sensor", device_class="power", multiple=True
+                    )
+                )
+            }
+        ),
+        {"collapsed": not measured},
+    )
     fields[vol.Optional("grouping")] = section(
         vol.Schema(
             {
@@ -304,6 +335,13 @@ def _clean_devices(user_input: dict[str, Any], existing: dict[str, Any] | None =
             k for k in user_input.get(CONF_ELECTRIC, list(ELECTRIC_CHOICES)) if k in ELECTRIC_CHOICES
         ],
         CONF_DEVICES: list(user_input.get(CONF_DEVICES, [])),
+        # gear that is already a watched device in another section is not counted twice
+        CONF_NETWORK: [
+            d
+            for d in dict.fromkeys(user_input.get(CONF_NETWORK, []))
+            if d not in set(user_input.get(CONF_DEVICES, []))
+        ],
+        CONF_MEASURED: list(dict.fromkeys(user_input.get(CONF_MEASURED, []))),
         CONF_GROUPS: list(user_input.get(CONF_GROUPS, [])),
         CONF_EXCLUDE: list(user_input.get(CONF_EXCLUDE, [])),
         CONF_WATTS: (
@@ -346,7 +384,9 @@ class _WattageStepMixin:
         previous = set(getattr(self, "_previous_devices", []))
         known = set(self._options.get(CONF_WATTS, {}))
         self._new_devices = [
-            d for d in self._options.get(CONF_DEVICES, []) if d not in previous and d not in known
+            d
+            for d in [*self._options.get(CONF_DEVICES, []), *self._options.get(CONF_NETWORK, [])]
+            if d not in previous and d not in known
         ][:20]
         if self._new_devices:
             return self._new_watts_form()
@@ -399,7 +439,13 @@ class _WattageStepMixin:
         entity = defaults.get(W_ENTITY)
         fields[
             vol.Optional(W_ENTITY, **({"default": entity} if entity else {}))
-        ] = selector.EntitySelector(selector.EntitySelectorConfig(domain=WATCH_DOMAINS))
+        ] = selector.EntitySelector(
+            selector.EntitySelectorConfig(
+                domain=sorted(
+                    {*WATCH_DOMAINS, *(e.partition(".")[0] for e in self._options.get(CONF_NETWORK, []))}
+                )
+            )
+        )
         fields[vol.Optional(W_COUNT, default=defaults.get(W_COUNT, 1))] = selector.NumberSelector(
             selector.NumberSelectorConfig(min=1, max=100, step=1, mode=selector.NumberSelectorMode.BOX)
         )
@@ -588,7 +634,10 @@ class LoadDetectiveOptionsFlow(_WattageStepMixin, config_entries.OptionsFlow):
 
     async def async_step_init(self, user_input=None):
         errors: dict[str, str] = {}
-        self._previous_devices = list(self.config_entry.options.get(CONF_DEVICES, []))
+        self._previous_devices = [
+            *self.config_entry.options.get(CONF_DEVICES, []),
+            *self.config_entry.options.get(CONF_NETWORK, []),
+        ]
         if user_input is not None:
             try:
                 options = _clean_devices(user_input, dict(self.config_entry.options))

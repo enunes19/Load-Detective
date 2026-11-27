@@ -63,6 +63,26 @@
               "devices": "Switches, input booleans, binary sensors and water heaters."
             }
           },
+          "network": {
+            "name": "Network and IoT gear",
+            "description": "Routers, access points, switches, NAS boxes, hubs and other gear that is always on. It never turns on and off, so Load Detective can't learn its watts: enter them on the next screen (the spec sheet or the power adapter label lists them). It counts as on while the entity is up and as off if it reports off or not_home.",
+            "data": {
+              "devices": "Gear"
+            },
+            "data_description": {
+              "devices": "Any entity that shows the gear is up: a device tracker, a connectivity sensor, a PoE port switch."
+            }
+          },
+          "measured": {
+            "name": "Devices that measure their own power",
+            "description": "Smart plugs, UPSes, PoE switches and anything else with a power sensor in watts. Its reading is used as it is, with no estimate, and what it uses is taken out of Always on and Other.",
+            "data": {
+              "devices": "Power sensors"
+            },
+            "data_description": {
+              "devices": "Pick the sensor that reads in W or kW, not the device itself."
+            }
+          },
           "grouping": {
             "name": "Whole groups",
             "description": "One combined sensor for a whole kind of device, such as all lights.",
@@ -151,7 +171,7 @@
       },
       "new_watts": {
         "title": "Watts for new devices",
-        "description": "Optional. If you know how many watts a new device uses, enter it. Leave 0 and Load Detective learns it from your home's power. Lights are filled with a typical bulb; for several bulbs on one switch, tick the wattages box on the previous screen.",
+        "description": "Optional. If you know how many watts a new device uses, enter it. Network and IoT gear never turns off, so it needs its watts here: use the spec sheet or the adapter label. For anything else, leave 0 and Load Detective learns it from your home's power. Lights are filled with a typical bulb; for several bulbs on one switch, tick the wattages box on the previous screen.",
         "data": {}
       }
     },
@@ -224,6 +244,26 @@
               "devices": "Switches, input booleans, binary sensors and water heaters."
             }
           },
+          "network": {
+            "name": "Network and IoT gear",
+            "description": "Routers, access points, switches, NAS boxes, hubs and other gear that is always on. It never turns on and off, so Load Detective can't learn its watts: enter them on the next screen (the spec sheet or the power adapter label lists them). It counts as on while the entity is up and as off if it reports off or not_home.",
+            "data": {
+              "devices": "Gear"
+            },
+            "data_description": {
+              "devices": "Any entity that shows the gear is up: a device tracker, a connectivity sensor, a PoE port switch."
+            }
+          },
+          "measured": {
+            "name": "Devices that measure their own power",
+            "description": "Smart plugs, UPSes, PoE switches and anything else with a power sensor in watts. Its reading is used as it is, with no estimate, and what it uses is taken out of Always on and Other.",
+            "data": {
+              "devices": "Power sensors"
+            },
+            "data_description": {
+              "devices": "Pick the sensor that reads in W or kW, not the device itself."
+            }
+          },
           "grouping": {
             "name": "Whole groups",
             "description": "One combined sensor for a whole kind of device, such as all lights.",
@@ -312,7 +352,7 @@
       },
       "new_watts": {
         "title": "Watts for new devices",
-        "description": "Optional. If you know how many watts a new device uses, enter it. Leave 0 and Load Detective learns it from your home's power. Lights are filled with a typical bulb; for several bulbs on one switch, tick the wattages box on the previous screen.",
+        "description": "Optional. If you know how many watts a new device uses, enter it. Network and IoT gear never turns off, so it needs its watts here: use the spec sheet or the adapter label. For anything else, leave 0 and Load Detective learns it from your home's power. Lights are filled with a typical bulb; for several bulbs on one switch, tick the wattages box on the previous screen.",
         "data": {}
       }
     },

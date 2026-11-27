@@ -83,6 +83,8 @@ from .const import (
     CONF_BOILER_NAME,
     CONF_BOILER_ZONES,
     CONF_DEVICES,
+    CONF_MEASURED,
+    CONF_NETWORK,
     CONF_OIL_DELIVERIES,
     CONF_OIL_RATE,
     CONF_TANK_GALLONS,
@@ -147,6 +149,8 @@ If an appliance lands under the wrong label, open the integration, use the three
 CLIMATE_MODES = ("heating", "cooling", "fan")
 ON_MEDIA_STATES = ("on", "playing", "paused", "idle", "buffering")
 IGNORE = object()  # state we can't interpret (unavailable/unknown)
+OFFLINE_STATES = ("off", "not_home", "disconnected", "offline")  # always-on gear that is down
+NETWORK_GROUP = "group:network"  # one combined sensor for all always-on gear
 
 
 # --------------------------------------------------------------------------
@@ -169,10 +173,23 @@ def _to_kw(state) -> float | None:
     return value
 
 
-def device_mode(entity_id: str, state):
-    """What a watched device is doing: None (off), a mode string, or IGNORE."""
+def _measured_kw(state) -> float | None:
+    """A self-measuring power sensor's reading in kW. A sensor that went unavailable draws nothing."""
+    if state is not None and state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+        return 0.0
+    return _to_kw(state)
+
+
+def device_mode(entity_id: str, state, constant: bool = False):
+    """What a watched device is doing: None (off), a mode string, or IGNORE.
+
+    constant: always-on gear (a router, an access point). It never turns on and off,
+    so it counts as on unless its state says it is down.
+    """
     if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE, ""):
         return IGNORE
+    if constant:
+        return None if str(state.state).lower() in OFFLINE_STATES else "on"
     domain = entity_id.split(".", 1)[0]
     if domain == "climate":
         action = state.attributes.get("hvac_action")
@@ -260,11 +277,13 @@ def _intervals_from(entity_id: str, changes, start_ts: float):
     return {k: [iv for iv in v if iv[1] is None or iv[1] > start_ts] for k, v in res.items()}
 
 
-def _changes_from_states(entity_id: str, states) -> list[tuple[float, str | None]]:
+def _changes_from_states(
+    entity_id: str, states, constant: bool = False
+) -> list[tuple[float, str | None]]:
     changes = []
     last = IGNORE
     for st in states:
-        mode = device_mode(entity_id, st)
+        mode = device_mode(entity_id, st, constant)
         if mode is IGNORE or mode == last:
             continue
         changes.append((st.last_updated.timestamp(), mode))
@@ -284,7 +303,9 @@ def _learn_job(samples, entity_changes, models, slow_entities):
     return learn(times, values, transitions, models)
 
 
-def _run_job(samples, now_ts, settings, intervals, kw_by_key, ready, all_ts, boiler_ivs, named=()):
+def _run_job(
+    samples, now_ts, settings, intervals, kw_by_key, ready, all_ts, boiler_ivs, named=(), measured=None
+):
     """Executor: build the grid, credit known devices, classify, measure switches."""
     times, values = resample(samples, now_ts - BUFFER_S, now_ts)
     hours = [
@@ -302,6 +323,16 @@ def _run_job(samples, now_ts, settings, intervals, kw_by_key, ready, all_ts, boi
         for i, v in enumerate(values):
             if v is None:
                 series[i] = 0.0
+        dev_power[key] = series
+        for i, x in enumerate(series):
+            known[i] += x
+    # power sensors that report their own watts: use the reading, not an estimate
+    for key, msamples in (measured or {}).items():
+        _, mvals = resample(msamples, now_ts - BUFFER_S, now_ts, max_hold_s=BUFFER_S * 2)
+        series = [0.0] * len(times)
+        for i, v in enumerate(mvals[: len(times)]):
+            if v is not None and values[i] is not None:
+                series[i] = max(v, 0.0)
         dev_power[key] = series
         for i, x in enumerate(series):
             known[i] += x
@@ -434,9 +465,19 @@ class LoadDetective:
         self.heat: dict = {"daily": {}, "since": None, "tracked_until": None}
         self.oil: dict = {}
         # a zone in the boiler isn't also watched on its own (no double counting)
-        self.devices: list[str] = [
-            d for d in config.get(CONF_DEVICES, []) if d not in set(self.zones)
+        # Always-on gear (routers, access points...) is watched like a device, but counts as
+        # on whenever it is up. Power sensors that report their own watts are read directly.
+        self.network: list[str] = [
+            d for d in dict.fromkeys(config.get(CONF_NETWORK, [])) if d not in set(self.zones)
         ]
+        self.constant: set[str] = {d for d in self.network if d not in set(config.get(CONF_DEVICES, []))}
+        self.devices: list[str] = [
+            d
+            for d in dict.fromkeys([*config.get(CONF_DEVICES, []), *self.network])
+            if d not in set(self.zones)
+        ]
+        self.measured: list[str] = list(dict.fromkeys(config.get(CONF_MEASURED, [])))
+        self.measured_samples: dict[str, deque] = {e: deque() for e in self.measured}
         self.group_domains: list[str] = [d.strip().lower() for d in config.get(CONF_GROUPS, [])]
         self.exclude: set[str] = set(config.get(CONF_EXCLUDE, []))
         self.watts: dict[str, float] = dict(config.get(CONF_WATTS, {}))
@@ -552,6 +593,10 @@ class LoadDetective:
         if self.subscribed:
             self._unsubs.append(
                 async_track_state_change_event(self.hass, self.subscribed, self._handle_device)
+            )
+        if self.measured:
+            self._unsubs.append(
+                async_track_state_change_event(self.hass, self.measured, self._handle_measured)
             )
         self._unsubs.append(
             async_track_time_interval(self.hass, self._handle_interval, UPDATE_INTERVAL)
@@ -717,9 +762,10 @@ class LoadDetective:
 
         entity_changes = {}
         for eid in self.watched:
-            changes = _changes_from_states(eid, dev_states.get(eid.lower(), []))
+            constant = eid in self.constant
+            changes = _changes_from_states(eid, dev_states.get(eid.lower(), []), constant)
             if not changes:  # no history: start from the current state
-                mode = device_mode(eid, self.hass.states.get(eid))
+                mode = device_mode(eid, self.hass.states.get(eid), constant)
                 if mode is not IGNORE:
                     changes = [(time.time(), mode)]
             entity_changes[eid] = changes
@@ -740,6 +786,9 @@ class LoadDetective:
             entity_changes[BOILER_ID] = boiler_changes
             self.changes[BOILER_ID].extend(boiler_changes)
             self._backfill_hours(boiler_changes, start.timestamp(), end.timestamp())
+
+        if self.measured:
+            await self._backfill_measured(recorder, buf_start, end)
 
         if self.learn_days and samples and entity_changes:
             learn_samples = [s for s in samples if s[0] >= learn_start.timestamp()]
@@ -948,6 +997,49 @@ class LoadDetective:
             return
         self.samples.append((ts, kw))
 
+    async def _backfill_measured(self, recorder, start, end) -> None:
+        """Recent readings of the power sensors that report their own watts."""
+        try:
+            states = await recorder.async_add_executor_job(
+                partial(
+                    history.get_significant_states,
+                    self.hass,
+                    start,
+                    end,
+                    entity_ids=self.measured,
+                    include_start_time_state=True,
+                    significant_changes_only=False,
+                    minimal_response=False,
+                    no_attributes=False,
+                )
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.warning("Could not load history for power sensors")
+            states = {}
+        for eid in self.measured:
+            readings = self.measured_samples[eid]
+            for st in states.get(eid.lower(), []):
+                kw = _measured_kw(st)
+                if kw is not None:
+                    readings.append((st.last_updated.timestamp(), kw))
+            if not readings:
+                kw = _measured_kw(self.hass.states.get(eid))
+                if kw is not None:
+                    readings.append((time.time(), kw))
+
+    @callback
+    def _handle_measured(self, event: Event) -> None:
+        eid = event.data.get("entity_id")
+        state = event.data.get("new_state")
+        readings = self.measured_samples.get(eid)
+        kw = _measured_kw(state)
+        if readings is None or kw is None:
+            return
+        ts = state.last_updated.timestamp()
+        if readings and ts <= readings[-1][0]:
+            return
+        readings.append((ts, kw))
+
     @callback
     def _handle_device(self, event: Event) -> None:
         eid = event.data.get("entity_id")
@@ -956,7 +1048,7 @@ class LoadDetective:
             self._handle_zone(eid, state)
         if eid not in self.changes or eid == BOILER_ID:
             return
-        mode = device_mode(eid, state)
+        mode = device_mode(eid, state, eid in self.constant)
         if mode is IGNORE:
             return
         changes = self.changes[eid]
@@ -1044,6 +1136,11 @@ class LoadDetective:
             self.samples.popleft()
         if len(self.samples) < 10:
             return
+        for readings in self.measured_samples.values():
+            # keep the last reading before the buffer so the level is known
+            while len(readings) > 1 and readings[1][0] < cutoff:
+                readings.popleft()
+        measured = {eid: list(readings) for eid, readings in self.measured_samples.items()}
 
         # On-intervals for each device over the buffer.
         buf_start = now_ts - BUFFER_S
@@ -1070,7 +1167,7 @@ class LoadDetective:
                 times, values, out, events, dev_power, steps, boiler_on,
             ) = await self.hass.async_add_executor_job(
                 _run_job, list(self.samples), now_ts, self.settings,
-                intervals, kw_by_key, ready, all_ts, boiler_ivs, self.named_specs(),
+                intervals, kw_by_key, ready, all_ts, boiler_ivs, self.named_specs(), measured,
             )
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Load Detective classification failed")
@@ -1097,7 +1194,7 @@ class LoadDetective:
             self.current[k] = out[k][last] if last >= 0 else None
         self.device_now = {
             key: (dev_power[key][last] if key in dev_power and last >= 0 else 0.0)
-            for key in (*self.models, *self.named)
+            for key in (*self.models, *self.named, *self.measured)
         }
 
         self.events = [
@@ -1121,7 +1218,7 @@ class LoadDetective:
                 self._settled_ts = settle_ts
             elif settle_ts > self._settled_ts:
                 deltas = {k: 0.0 for k in LABELS}
-                for key in (*self.models, *self.named):
+                for key in (*self.models, *self.named, *self.measured):
                     deltas[key] = 0.0
                 for i in range(settle_idx + 1):
                     if times[i] <= self._settled_ts:
@@ -1133,6 +1230,10 @@ class LoadDetective:
                 for domain, members in self.group_members.items():
                     deltas[f"group:{domain}"] = sum(
                         deltas.get(key, 0.0) for eid in members for key in device_keys(eid)
+                    )
+                if self.network:
+                    deltas[NETWORK_GROUP] = sum(
+                        deltas.get(key, 0.0) for eid in self.network for key in device_keys(eid)
                     )
                 if boiler_on is not None:
                     hours = 0.0
@@ -1171,6 +1272,10 @@ class LoadDetective:
     def power_for(self, target: str) -> float | None:
         if target in LABELS:
             return self.current.get(target)
+        if target == NETWORK_GROUP:
+            return sum(
+                self.device_now.get(key, 0.0) for eid in self.network for key in device_keys(eid)
+            )
         if target.startswith("group:"):
             domain = target.split(":", 1)[1]
             return sum(
@@ -1205,6 +1310,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             icon = _domain_icon(eid, key)
             entities.append(PowerSensor(*ctx, key, name, icon, watched=True))
             entities.append(EnergySensor(*ctx, key, name, icon, watched=True))
+    for eid in detective.measured:
+        name = _key_name(eid, hass)
+        entities.append(PowerSensor(*ctx, eid, name, "mdi:flash", watched=True))
+        entities.append(EnergySensor(*ctx, eid, name, "mdi:flash", watched=True))
+    if detective.network:
+        entities.append(PowerSensor(*ctx, NETWORK_GROUP, "Network and IoT gear", "mdi:router-network"))
+        entities.append(EnergySensor(*ctx, NETWORK_GROUP, "Network and IoT gear", "mdi:router-network"))
     for key, info in detective.named.items():
         entities.append(PowerSensor(*ctx, key, info["name"], "mdi:flash-outline"))
         entities.append(EnergySensor(*ctx, key, info["name"], "mdi:flash-outline"))
@@ -1458,6 +1570,7 @@ _DOMAIN_ICONS = {
     "switch": "mdi:toggle-switch",
     "humidifier": "mdi:air-humidifier",
     "climate": "mdi:thermostat",
+    "device_tracker": "mdi:lan-connect",
 }
 
 

@@ -8,6 +8,8 @@ CONF_DEVICES = "devices"
 CONF_GROUPS = "groups"
 CONF_EXCLUDE = "exclude"
 CONF_WATTS = "watts"
+CONF_NETWORK = "network"  # always-on gear (routers, APs, NAS...) with a fixed wattage
+CONF_MEASURED = "measured"  # power sensors that already report their own watts
 CONF_LEARN_DAYS = "learn_days"
 CONF_THRESHOLDS = "thresholds"  # section of detection thresholds in the setup screen
 

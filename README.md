@@ -53,9 +53,23 @@ so other homes' appliances may need different thresholds.
      **Learning** and the advanced thresholds. Sections that already hold
      devices open by themselves. Each device gets its own sensors; thermostats
      get three: heating, cooling and fan.
+   - **Network and IoT gear:** routers, access points, switches, NAS boxes,
+     hubs and anything else that is always on. It never turns on and off, so
+     its watts can't be learned: enter them on the next screen (spec sheet or
+     adapter label). Pick any entity that shows the gear is up, such as a
+     device tracker, a connectivity sensor or a PoE port switch. It counts as
+     on while that entity is up and off if it says `off` or `not_home`. Its
+     watts come out of **Always on**, and one **Network and IoT gear** sensor
+     adds the group up. Always-on gear was already in **Always on**, so this
+     splits that number into named parts; **Other** barely changes.
+   - **Devices that measure their own power:** smart plugs, UPSes, PoE
+     switches and anything else with a power sensor in W or kW. Pick the power
+     sensor itself. Its reading is used as it is, with no estimate, and it
+     comes out of **Always on** and **Other** the same way. A sensor that goes
+     unavailable counts as zero.
    - **Watts for new devices:** after you add devices, a short screen asks for
-     the watts of each new one. Leave 0 and it is learned; lights are filled
-     with a typical bulb.
+     the watts of each new one. Leave 0 and it is learned (not possible for
+     always-on gear); lights are filled with a typical bulb.
    - **Known wattages:** tick **Add or change known wattages next** and a
      second screen opens. Pick the device from the list (a light, TV, fan,
      thermostat), say how many there are and the watts of each. For six 9 W

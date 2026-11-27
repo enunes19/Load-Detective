@@ -6,9 +6,17 @@ Detective would quietly stop working. This rewrites the references.
 """
 from __future__ import annotations
 
-from .const import CONF_BOILER_ZONES, CONF_DEVICES, CONF_EXCLUDE, CONF_SOURCE, CONF_WATTS
+from .const import (
+    CONF_BOILER_ZONES,
+    CONF_DEVICES,
+    CONF_EXCLUDE,
+    CONF_MEASURED,
+    CONF_NETWORK,
+    CONF_SOURCE,
+    CONF_WATTS,
+)
 
-LIST_OPTIONS = (CONF_DEVICES, CONF_BOILER_ZONES, CONF_EXCLUDE)
+LIST_OPTIONS = (CONF_DEVICES, CONF_BOILER_ZONES, CONF_EXCLUDE, CONF_NETWORK, CONF_MEASURED)
 
 
 def _swap_key(key: str, old: str, new: str) -> str:
