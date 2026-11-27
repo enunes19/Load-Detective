@@ -126,3 +126,30 @@ def describe_watts(watts: dict, names: dict | None = None) -> str:
         suffix = f" ({mode.replace('_', ' ')})" if mode else ""
         lines.append(f"- {label}{suffix}: {value:g} W")
     return "\n".join(lines)
+
+
+# The device sections shown in setup, in order: key -> (entity domains, label for notes).
+DEVICE_SECTIONS = {
+    "hvac": ["climate"],
+    "air": ["humidifier", "fan"],
+    "lighting": ["light"],
+    "media": ["media_player"],
+    "other": ["switch", "input_boolean", "binary_sensor", "water_heater"],
+}
+
+
+def section_of(entity_id: str) -> str:
+    """Which setup section a watched device belongs in (anything unknown goes to 'other')."""
+    domain = entity_id.partition(".")[0]
+    for key, domains in DEVICE_SECTIONS.items():
+        if domain in domains:
+            return key
+    return "other"
+
+
+def split_devices(devices) -> dict[str, list[str]]:
+    """Group a flat device list by setup section, keeping order."""
+    out: dict[str, list[str]] = {key: [] for key in DEVICE_SECTIONS}
+    for entity_id in devices:
+        out[section_of(entity_id)].append(entity_id)
+    return out

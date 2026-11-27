@@ -36,11 +36,13 @@ from .const import (
     WATCH_DOMAINS,
 )
 from .suggest import (
+    DEVICE_SECTIONS,
     WATTS_MODES,
     add_wattage,
     best_power_sensor,
     describe_watts,
     source_problem,
+    split_devices,
     suggest_devices,
     typical_watts,
 )
@@ -125,8 +127,56 @@ def _thresholds_schema(current: dict[str, Any]) -> vol.Schema:
     return vol.Schema(fields)
 
 
-def _devices_schema(defaults: dict[str, Any], in_gallons: bool = True) -> vol.Schema:
-    """The device/boiler form.
+SECTION_DEVICES = "devices"  # the entity list inside each device section
+SIMPLE_SECTIONS = ("grouping", "heating", "learning")  # sections of ordinary fields
+
+
+def _flatten(user_input: dict[str, Any]) -> dict[str, Any]:
+    """Turn the sectioned form input into one flat dict.
+
+    Device sections each hold a list of devices; they are joined into CONF_DEVICES.
+    Other sections' fields move up to the top level. The thresholds section stays
+    nested because the rest of the code expects it that way.
+    """
+    flat: dict[str, Any] = {}
+    devices: list[str] = []
+    for key, value in user_input.items():
+        if key in DEVICE_SECTIONS and isinstance(value, dict):
+            devices.extend(d for d in value.get(SECTION_DEVICES, []) if d not in devices)
+        elif key in SIMPLE_SECTIONS and isinstance(value, dict):
+            flat.update(value)
+        else:
+            flat[key] = value
+    if any(k in user_input for k in DEVICE_SECTIONS):
+        flat[CONF_DEVICES] = devices
+    return flat
+
+
+def _multi_select(options: dict[str, str]):
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=[selector.SelectOptionDict(value=k, label=v) for k, v in options.items()],
+            multiple=True,
+            mode=selector.SelectSelectorMode.LIST,
+        )
+    )
+
+
+def _device_section(key: str, devices: list[str], expand: bool = False):
+    return vol.Optional(key), section(
+        vol.Schema(
+            {
+                vol.Optional(SECTION_DEVICES, default=devices): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain=DEVICE_SECTIONS[key], multiple=True)
+                )
+            }
+        ),
+        {"collapsed": not (devices or expand)},
+    )
+
+
+def _devices_schema(defaults: dict[str, Any], in_gallons: bool = True, first_run: bool = False) -> vol.Schema:
+    """The device/heating form, in labelled sections.
 
     defaults: saved options (oil amounts stored as gallons, in_gallons=True) or the
     values the user just typed (already in their chosen unit, in_gallons=False).
@@ -138,91 +188,83 @@ def _devices_schema(defaults: dict[str, Any], in_gallons: bool = True) -> vol.Sc
         if in_gallons
         else defaults.get(CONF_DELIVERIES_TEXT, "")
     )
-    return vol.Schema(
-        {
-            vol.Optional(
-                CONF_DEVICES, default=defaults.get(CONF_DEVICES, [])
-            ): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain=WATCH_DOMAINS, multiple=True)
-            ),
-            vol.Optional(
-                CONF_ELECTRIC, default=defaults.get(CONF_ELECTRIC, list(ELECTRIC_CHOICES))
-            ): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[
-                        selector.SelectOptionDict(value=k, label=v)
-                        for k, v in ELECTRIC_CHOICES.items()
-                    ],
-                    multiple=True,
-                    mode=selector.SelectSelectorMode.LIST,
-                )
-            ),
-            vol.Optional(
-                CONF_GROUPS, default=defaults.get(CONF_GROUPS, [])
-            ): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[
-                        selector.SelectOptionDict(value=k, label=v)
-                        for k, v in GROUP_DOMAINS.items()
-                    ],
-                    multiple=True,
-                    mode=selector.SelectSelectorMode.LIST,
-                )
-            ),
-            vol.Optional(
-                CONF_EXCLUDE, default=defaults.get(CONF_EXCLUDE, [])
-            ): selector.EntitySelector(selector.EntitySelectorConfig(multiple=True)),
-            vol.Optional(
-                CONF_LEARN_DAYS,
-                default=defaults.get(CONF_LEARN_DAYS, DEFAULT_LEARN_DAYS),
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=0, max=30, step=1, mode=selector.NumberSelectorMode.BOX
-                )
-            ),
-            vol.Optional(
-                CONF_BOILER_ZONES, default=defaults.get(CONF_BOILER_ZONES, [])
-            ): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain=HEATING_DOMAINS, multiple=True)
-            ),
-            vol.Optional(
-                CONF_BOILER_NAME,
-                default=defaults.get(CONF_BOILER_NAME, DEFAULT_BOILER_NAME),
-            ): selector.TextSelector(),
-            vol.Optional(CONF_FUEL, default=fuel): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[
-                        selector.SelectOptionDict(value=k, label=v) for k, v in FUEL_CHOICES.items()
-                    ],
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
-            ),
-            vol.Optional(
-                CONF_DELIVERIES_TEXT, default=deliveries_text
-            ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
-            vol.Optional(
-                CONF_TANK_GALLONS,
-                default=round(float(defaults.get(CONF_TANK_GALLONS) or 0) * shown, 1),
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=0, max=100000, step=1, mode=selector.NumberSelectorMode.BOX,
-                )
-            ),
-            vol.Optional(
-                CONF_OIL_RATE,
-                default=round(float(defaults.get(CONF_OIL_RATE) or 0) * shown, 3),
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=0, max=200, step=0.01, mode=selector.NumberSelectorMode.BOX,
-                )
-            ),
-            vol.Required(CONF_THRESHOLDS): section(
-                _thresholds_schema(defaults.get(CONF_THRESHOLDS, {})),
-                {"collapsed": True},
-            ),
-            vol.Optional(CONF_EDIT_WATTS, default=False): selector.BooleanSelector(),
-        }
+    parts = split_devices(defaults.get(CONF_DEVICES, []))
+    fields: dict[Any, Any] = {}
+    for key in DEVICE_SECTIONS:
+        k, sec = _device_section(key, parts[key], expand=first_run and key == "hvac")
+        fields[k] = sec
+    fields[vol.Optional("grouping")] = section(
+        vol.Schema(
+            {
+                vol.Optional(CONF_GROUPS, default=defaults.get(CONF_GROUPS, [])): _multi_select(GROUP_DOMAINS),
+                vol.Optional(CONF_EXCLUDE, default=defaults.get(CONF_EXCLUDE, [])): selector.EntitySelector(
+                    selector.EntitySelectorConfig(multiple=True)
+                ),
+            }
+        ),
+        {"collapsed": not defaults.get(CONF_GROUPS)},
     )
+    fields[vol.Optional("heating")] = section(
+        vol.Schema(
+            {
+                vol.Optional(
+                    CONF_BOILER_ZONES, default=defaults.get(CONF_BOILER_ZONES, [])
+                ): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain=HEATING_DOMAINS, multiple=True)
+                ),
+                vol.Optional(
+                    CONF_BOILER_NAME, default=defaults.get(CONF_BOILER_NAME, DEFAULT_BOILER_NAME)
+                ): selector.TextSelector(),
+                vol.Optional(CONF_FUEL, default=fuel): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            selector.SelectOptionDict(value=k, label=v) for k, v in FUEL_CHOICES.items()
+                        ],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(CONF_DELIVERIES_TEXT, default=deliveries_text): selector.TextSelector(
+                    selector.TextSelectorConfig(multiline=True)
+                ),
+                vol.Optional(
+                    CONF_TANK_GALLONS,
+                    default=round(float(defaults.get(CONF_TANK_GALLONS) or 0) * shown, 1),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0, max=100000, step=1, mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_OIL_RATE, default=round(float(defaults.get(CONF_OIL_RATE) or 0) * shown, 3)
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0, max=200, step=0.01, mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+            }
+        ),
+        {"collapsed": not defaults.get(CONF_BOILER_ZONES)},
+    )
+    fields[vol.Optional("learning")] = section(
+        vol.Schema(
+            {
+                vol.Optional(
+                    CONF_ELECTRIC, default=defaults.get(CONF_ELECTRIC, list(ELECTRIC_CHOICES))
+                ): _multi_select(ELECTRIC_CHOICES),
+                vol.Optional(
+                    CONF_LEARN_DAYS, default=defaults.get(CONF_LEARN_DAYS, DEFAULT_LEARN_DAYS)
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=0, max=30, step=1, mode=selector.NumberSelectorMode.BOX)
+                ),
+            }
+        ),
+        {"collapsed": True},
+    )
+    fields[vol.Required(CONF_THRESHOLDS)] = section(
+        _thresholds_schema(defaults.get(CONF_THRESHOLDS, {})), {"collapsed": True}
+    )
+    fields[vol.Optional(CONF_EDIT_WATTS, default=False)] = selector.BooleanSelector()
+    return vol.Schema(fields)
 
 
 class BadDeliveries(ValueError):
@@ -239,6 +281,7 @@ def _clean_devices(user_input: dict[str, Any], existing: dict[str, Any] | None =
     existing: the options already saved. Anything the form doesn't ask about (known
     wattages, loads the user named) is kept, so saving the form never loses it.
     """
+    user_input = _flatten(user_input) | {CONF_THRESHOLDS: user_input.get(CONF_THRESHOLDS, {})}
     fuel = fuel_spec(user_input.get(CONF_FUEL), user_input.get(CONF_OIL_UNIT))["choice"]
     per = _per_base(fuel)
     try:
@@ -293,6 +336,61 @@ class _WattageStepMixin:
 
     async def _finish_flow(self):  # implemented by each flow
         raise NotImplementedError
+
+    _new_devices: list[str] = []
+    _want_more_watts = False
+
+    async def _after_devices(self, user_input):
+        """After the devices form: ask about devices that were just added, then finish."""
+        self._want_more_watts = bool(user_input.get(CONF_EDIT_WATTS))
+        previous = set(getattr(self, "_previous_devices", []))
+        known = set(self._options.get(CONF_WATTS, {}))
+        self._new_devices = [
+            d for d in self._options.get(CONF_DEVICES, []) if d not in previous and d not in known
+        ][:20]
+        if self._new_devices:
+            return self._new_watts_form()
+        return await self._after_new_watts()
+
+    async def _after_new_watts(self):
+        if self._want_more_watts:
+            return await self.async_step_wattages()
+        return await self._finish_flow()
+
+    def _new_watts_labels(self) -> dict[str, str]:
+        names = self._friendly_names()
+        labels: dict[str, str] = {}
+        for entity_id in self._new_devices:
+            label = names.get(entity_id, entity_id)
+            if label in labels:
+                label = f"{label} ({entity_id})"
+            labels[label] = entity_id
+        return labels
+
+    def _new_watts_form(self, defaults=None):
+        fields: dict[Any, Any] = {}
+        for label, entity_id in self._new_watts_labels().items():
+            typical = typical_watts(entity_id) if entity_id.startswith("light.") else None
+            fields[vol.Optional(label, default=(defaults or {}).get(label, typical[0] if typical else 0))] = (
+                selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0, max=20000, step=0.5, unit_of_measurement="W",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                )
+            )
+        return self.async_show_form(step_id="new_watts", data_schema=vol.Schema(fields))
+
+    async def async_step_new_watts(self, user_input=None):
+        if user_input is None:
+            return self._new_watts_form()
+        watts = dict(self._options.get(CONF_WATTS, {}))
+        for label, entity_id in self._new_watts_labels().items():
+            value = float(user_input.get(label) or 0)
+            if value > 0:
+                watts[entity_id] = round(value, 2)
+        self._options = {**self._options, CONF_WATTS: watts}
+        return await self._after_new_watts()
 
     def _wattage_schema(self, defaults: dict[str, Any]) -> vol.Schema:
         watts = self._options.get(CONF_WATTS, {})
@@ -442,24 +540,22 @@ class LoadDetectiveConfigFlow(_WattageStepMixin, config_entries.ConfigFlow, doma
             try:
                 options = _clean_devices(user_input)
             except BadDeliveries:
-                errors[CONF_DELIVERIES_TEXT] = "invalid_deliveries"
+                errors["base"] = "invalid_deliveries"
             except BadThresholds:
                 errors["base"] = "invalid_thresholds"
             except ValueError:
-                errors[CONF_WATTS_TEXT] = "invalid_watts"
+                errors["base"] = "invalid_watts"
             else:
                 self._options = options
-                if user_input.get(CONF_EDIT_WATTS):
-                    return await self.async_step_wattages()
-                return await self._finish_flow()
+                return await self._after_devices(user_input)
         if user_input is None:
             # First visit: pre-select thermostats and dehumidifiers worth watching.
             defaults: dict[str, Any] = {CONF_DEVICES: self._suggested_devices()}
         else:
-            defaults = user_input
+            defaults = _flatten(user_input)
         return self.async_show_form(
             step_id="devices",
-            data_schema=_devices_schema(defaults, in_gallons=False),
+            data_schema=_devices_schema(defaults, in_gallons=False, first_run=user_input is None),
             errors=errors,
         )
 
@@ -492,22 +588,21 @@ class LoadDetectiveOptionsFlow(_WattageStepMixin, config_entries.OptionsFlow):
 
     async def async_step_init(self, user_input=None):
         errors: dict[str, str] = {}
+        self._previous_devices = list(self.config_entry.options.get(CONF_DEVICES, []))
         if user_input is not None:
             try:
                 options = _clean_devices(user_input, dict(self.config_entry.options))
             except BadDeliveries:
-                errors[CONF_DELIVERIES_TEXT] = "invalid_deliveries"
+                errors["base"] = "invalid_deliveries"
             except BadThresholds:
                 errors["base"] = "invalid_thresholds"
             except ValueError:
-                errors[CONF_WATTS_TEXT] = "invalid_watts"
+                errors["base"] = "invalid_watts"
             else:
                 self._options = options
-                if user_input.get(CONF_EDIT_WATTS):
-                    return await self.async_step_wattages()
-                return await self._finish_flow()
+                return await self._after_devices(user_input)
         if user_input is not None:  # show what they typed again, with the error
-            schema = _devices_schema(user_input, in_gallons=False)
+            schema = _devices_schema(_flatten(user_input), in_gallons=False)
         else:
             schema = _devices_schema(dict(self.config_entry.options))
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

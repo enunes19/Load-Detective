@@ -156,6 +156,49 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(out["named_loads"], {"k": {"name": "Pump"}})
         self.assertNotIn("edit_wattages", out)
 
+    def test_sectioned_form_flattens_and_sorts_devices(self):
+        cf = INSTALLED[1]("config_flow")
+        form = {
+            "hvac": {"devices": ["climate.den"]},
+            "air": {"devices": ["fan.purifier", "humidifier.dehu"]},
+            "lighting": {"devices": ["light.kitchen"]},
+            "media": {"devices": []},
+            "other": {"devices": ["switch.plug", "light.kitchen"]},
+            "grouping": {"groups": ["light"], "exclude": ["light.kitchen"]},
+            "heating": {"boiler_zones": ["climate.den"], "fuel": "oil:gal", "boiler_name": "Boiler"},
+            "learning": {"learn_days": 3},
+            "thresholds": {},
+        }
+        out = cf._clean_devices(form)
+        self.assertEqual(out["devices"], ["climate.den", "fan.purifier", "humidifier.dehu", "light.kitchen", "switch.plug"])
+        self.assertEqual(out["groups"], ["light"])
+        self.assertEqual(out["boiler_zones"], ["climate.den"])
+        self.assertEqual(out["learn_days"], 3)
+        schema = cf._devices_schema(out)  # saved options build the sectioned form again
+        self.assertIsNotNone(schema)
+
+    def test_new_devices_get_a_watts_screen_and_known_ones_are_skipped(self):
+        flow = self._options_flow({"devices": ["fan.old"], "watts": {"light.known": 9.0}, "named_loads": {"x": 1}})
+        flow.config_entry.options["devices"] = ["fan.old"]
+        kind, kw = run(flow.async_step_init({
+            "air": {"devices": ["fan.old", "fan.new"]},
+            "lighting": {"devices": ["light.known", "light.new"]},
+            "thresholds": {},
+        }))
+        self.assertEqual(kind, "form")
+        self.assertEqual(kw["step_id"], "new_watts")
+        self.assertEqual(sorted(flow._new_devices), ["fan.new", "light.new"])
+        labels = flow._new_watts_labels()
+        kind, kw = run(flow.async_step_new_watts({k: (40 if v == "fan.new" else 0) for k, v in labels.items()}))
+        self.assertEqual(kind, "create")
+        self.assertEqual(kw["data"]["watts"], {"light.known": 9.0, "fan.new": 40.0})
+        self.assertEqual(kw["data"]["named_loads"], {"x": 1})
+
+    def test_no_new_devices_goes_straight_to_saving(self):
+        flow = self._options_flow({"devices": ["fan.old"]})
+        kind, kw = run(flow.async_step_init({"air": {"devices": ["fan.old"]}, "thresholds": {}}))
+        self.assertEqual(kind, "create")
+
     def test_form_labels_are_short(self):
         import json
         d = json.load(open(os.path.join(PKG, "translations", "en.json")))
@@ -163,6 +206,14 @@ class HarnessTests(unittest.TestCase):
             step = d[part]["step"]["devices" if part == "config" else "init"]
             for key, label in step["data"].items():
                 self.assertLessEqual(len(label), 40, key)
+            for sec_key, sec in step["sections"].items():
+                if sec_key == "thresholds":
+                    continue
+                for key, label in sec.get("data", {}).items():
+                    self.assertLessEqual(len(label), 40, (sec_key, key))
+            for sec_key in ("hvac", "air", "lighting", "media", "other", "grouping", "heating", "learning"):
+                self.assertIn(sec_key, step["sections"])
+            self.assertIn("new_watts", d[part]["step"])
             self.assertIn("wattages", d[part]["step"])
             self.assertIn("watts_needed", d[part]["error"])
 

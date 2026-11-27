@@ -45,9 +45,17 @@ so other homes' appliances may need different thresholds.
    dehumidifiers are pre-selected; untick any you don't want. Everything on this screen is optional: the
    built-in appliance rules work with no devices at all, and you can add
    devices later with **Configure**.
-   - **Devices:** each gets its own sensors. Thermostats get three: heating,
-     cooling and fan.
-   - **Whole groups:** for example Lights, with one combined sensor.
+   - **Sections:** the form is split into collapsible sections, so a long
+     device list stays tidy: **Heating and cooling** (air conditioners,
+     thermostats), **Air quality and humidity** (purifiers, dehumidifiers,
+     fans), **Lighting**, **TVs and media**, **Other devices** (smart plugs,
+     chargers, pumps), **Whole groups**, **Fuel heating system**,
+     **Learning** and the advanced thresholds. Sections that already hold
+     devices open by themselves. Each device gets its own sensors; thermostats
+     get three: heating, cooling and fan.
+   - **Watts for new devices:** after you add devices, a short screen asks for
+     the watts of each new one. Leave 0 and it is learned; lights are filled
+     with a typical bulb.
    - **Known wattages:** tick **Add or change known wattages next** and a
      second screen opens. Pick the device from the list (a light, TV, fan,
      thermostat), say how many there are and the watts of each. For six 9 W

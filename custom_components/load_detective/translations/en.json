@@ -11,22 +11,102 @@
       },
       "devices": {
         "title": "Devices to watch",
-        "description": "Everything on this screen is optional: the built-in appliance rules (water heater, dryer, cooking, coffee maker and more) work with no devices at all, and you can add devices later with the Configure button. Thermostats that report heating and cooling, and dehumidifiers, are already selected. Load Detective learns each device's wattage from how much your home's power jumps when it turns on or off. Lights under about 20 W usually can't be measured; tick the wattages box below to add them. For an oil, gas or propane boiler or furnace, or a pellet stove, put its thermostats or on/off switch under Heating system instead of Devices; that also tracks heating hours and fuel use.",
+        "description": "Open a section to add devices. Everything is optional: the built-in appliance rules (water heater, dryer, cooking, coffee maker and more) work with no devices at all, and you can add devices later with the Configure button. Load Detective learns each device's wattage from how much your home's power jumps when it turns on or off.",
         "data": {
-          "devices": "Devices to watch",
-          "electric_appliances": "Electric appliances",
-          "groups": "Whole groups",
-          "exclude": "Leave out of groups",
-          "learn_days": "Days of history",
-          "boiler_zones": "Heating system",
-          "boiler_name": "Heating system name",
-          "fuel": "Fuel and unit",
-          "oil_deliveries_text": "Fuel deliveries or bills",
-          "tank_gallons": "Tank or storage size",
-          "oil_rate": "Fuel per heating hour",
           "edit_wattages": "Add or change known wattages next"
         },
         "sections": {
+          "hvac": {
+            "name": "Heating and cooling",
+            "description": "Air conditioners, heat pumps, mini splits and thermostats. Each gets heating, cooling and fan sensors.",
+            "data": {
+              "devices": "Devices"
+            },
+            "data_description": {
+              "devices": "Pick every thermostat or air conditioner you want measured."
+            }
+          },
+          "air": {
+            "name": "Air quality and humidity",
+            "description": "Air purifiers, dehumidifiers, humidifiers and fans.",
+            "data": {
+              "devices": "Devices"
+            },
+            "data_description": {
+              "devices": "Dehumidifiers and humidifiers are the humidifier kind; purifiers and fans are the fan kind."
+            }
+          },
+          "lighting": {
+            "name": "Lighting",
+            "description": "Smart lights and switches that control lights. Lights under about 20 W can't be measured, so you'll be asked for their watts.",
+            "data": {
+              "devices": "Lights"
+            },
+            "data_description": {
+              "devices": "For several bulbs on one switch, tick the wattages box at the bottom."
+            }
+          },
+          "media": {
+            "name": "TVs and media",
+            "description": "TVs, speakers and streaming boxes.",
+            "data": {
+              "devices": "Media players"
+            }
+          },
+          "other": {
+            "name": "Other devices",
+            "description": "Smart plugs, chargers, pumps, a lawn mower's charging sensor, water heaters and anything else that turns on and off.",
+            "data": {
+              "devices": "Devices"
+            },
+            "data_description": {
+              "devices": "Switches, input booleans, binary sensors and water heaters."
+            }
+          },
+          "grouping": {
+            "name": "Whole groups",
+            "description": "One combined sensor for a whole kind of device, such as all lights.",
+            "data": {
+              "groups": "Groups",
+              "exclude": "Leave out of groups"
+            },
+            "data_description": {
+              "groups": "Pick the kinds to combine.",
+              "exclude": "Devices you don't want counted in a group."
+            }
+          },
+          "heating": {
+            "name": "Fuel heating system",
+            "description": "Oil, propane or gas boiler or furnace, or a pellet stove. Counted as one appliance, with heating hours and fuel use.",
+            "data": {
+              "boiler_zones": "Heating thermostats",
+              "boiler_name": "Name",
+              "fuel": "Fuel and unit",
+              "oil_deliveries_text": "Fuel deliveries or bills",
+              "tank_gallons": "Tank or storage size",
+              "oil_rate": "Fuel per heating hour"
+            },
+            "data_description": {
+              "boiler_zones": "Thermostats or switches that call for heat.",
+              "boiler_name": "What to call the heating system.",
+              "fuel": "The fuel, and the unit you measure it in.",
+              "oil_deliveries_text": "One per line, for example 2026-11-03: 142.5, in the unit chosen above.",
+              "tank_gallons": "In the unit chosen above. Use 0 if unknown.",
+              "oil_rate": "In the unit chosen above, if you know it. 0 means learn from deliveries."
+            }
+          },
+          "learning": {
+            "name": "Learning",
+            "description": "Which big appliances are electric, and how much history to learn from.",
+            "data": {
+              "electric_appliances": "Electric appliances",
+              "learn_days": "Days of history"
+            },
+            "data_description": {
+              "electric_appliances": "Untick a gas dryer or gas water heater and its rule is turned off.",
+              "learn_days": "How much history to learn from at startup."
+            }
+          },
           "thresholds": {
             "name": "Detection thresholds (advanced)",
             "description": "How the pattern rules recognise appliances. The defaults were tuned on one house with a Tesla Powerwall. If your dryer or water heater shows up under the wrong label, adjust these. Only values you change are saved; energy already counted is not revised.",
@@ -46,18 +126,7 @@
           }
         },
         "data_description": {
-          "devices": "Each device gets its own sensors.",
-          "electric_appliances": "Untick a gas dryer or gas water heater and its rule is turned off.",
-          "groups": "One combined sensor for each group you pick.",
-          "exclude": "Devices you don't want counted in the groups above.",
-          "learn_days": "How much history to learn from at startup.",
-          "boiler_zones": "Thermostats or switches that call for heat. A boiler, furnace or pellet stove is counted as one appliance.",
-          "boiler_name": "What to call the heating system.",
-          "fuel": "The fuel, and the unit you measure it in.",
-          "oil_deliveries_text": "One per line, for example 2026-11-03: 142.5, in the unit chosen above.",
-          "tank_gallons": "In the unit chosen above. Use 0 if unknown.",
-          "oil_rate": "In the unit chosen above, if you know it. 0 means learn from deliveries.",
-          "edit_wattages": "Tick this to pick a light, TV or other device and say how many watts it uses. Lights under about 20 W can't be measured."
+          "edit_wattages": "Tick this to pick a device and say how many bulbs or watts it has."
         }
       },
       "wattages": {
@@ -79,6 +148,11 @@
           "remove": "Tick any you want to delete.",
           "add_another": "Keeps this screen open for the next device."
         }
+      },
+      "new_watts": {
+        "title": "Watts for new devices",
+        "description": "Optional. If you know how many watts a new device uses, enter it. Leave 0 and Load Detective learns it from your home's power. Lights are filled with a typical bulb; for several bulbs on one switch, tick the wattages box on the previous screen.",
+        "data": {}
       }
     },
     "error": {
@@ -98,22 +172,102 @@
     "step": {
       "init": {
         "title": "Devices to watch",
-        "description": "Changes take effect right away, and what Load Detective has already learned is kept.",
+        "description": "Open a section to add or remove devices. Changes take effect right away, and what Load Detective has already learned is kept.",
         "data": {
-          "devices": "Devices to watch",
-          "electric_appliances": "Electric appliances",
-          "groups": "Whole groups",
-          "exclude": "Leave out of groups",
-          "learn_days": "Days of history",
-          "boiler_zones": "Heating system",
-          "boiler_name": "Heating system name",
-          "fuel": "Fuel and unit",
-          "oil_deliveries_text": "Fuel deliveries or bills",
-          "tank_gallons": "Tank or storage size",
-          "oil_rate": "Fuel per heating hour",
           "edit_wattages": "Add or change known wattages next"
         },
         "sections": {
+          "hvac": {
+            "name": "Heating and cooling",
+            "description": "Air conditioners, heat pumps, mini splits and thermostats. Each gets heating, cooling and fan sensors.",
+            "data": {
+              "devices": "Devices"
+            },
+            "data_description": {
+              "devices": "Pick every thermostat or air conditioner you want measured."
+            }
+          },
+          "air": {
+            "name": "Air quality and humidity",
+            "description": "Air purifiers, dehumidifiers, humidifiers and fans.",
+            "data": {
+              "devices": "Devices"
+            },
+            "data_description": {
+              "devices": "Dehumidifiers and humidifiers are the humidifier kind; purifiers and fans are the fan kind."
+            }
+          },
+          "lighting": {
+            "name": "Lighting",
+            "description": "Smart lights and switches that control lights. Lights under about 20 W can't be measured, so you'll be asked for their watts.",
+            "data": {
+              "devices": "Lights"
+            },
+            "data_description": {
+              "devices": "For several bulbs on one switch, tick the wattages box at the bottom."
+            }
+          },
+          "media": {
+            "name": "TVs and media",
+            "description": "TVs, speakers and streaming boxes.",
+            "data": {
+              "devices": "Media players"
+            }
+          },
+          "other": {
+            "name": "Other devices",
+            "description": "Smart plugs, chargers, pumps, a lawn mower's charging sensor, water heaters and anything else that turns on and off.",
+            "data": {
+              "devices": "Devices"
+            },
+            "data_description": {
+              "devices": "Switches, input booleans, binary sensors and water heaters."
+            }
+          },
+          "grouping": {
+            "name": "Whole groups",
+            "description": "One combined sensor for a whole kind of device, such as all lights.",
+            "data": {
+              "groups": "Groups",
+              "exclude": "Leave out of groups"
+            },
+            "data_description": {
+              "groups": "Pick the kinds to combine.",
+              "exclude": "Devices you don't want counted in a group."
+            }
+          },
+          "heating": {
+            "name": "Fuel heating system",
+            "description": "Oil, propane or gas boiler or furnace, or a pellet stove. Counted as one appliance, with heating hours and fuel use.",
+            "data": {
+              "boiler_zones": "Heating thermostats",
+              "boiler_name": "Name",
+              "fuel": "Fuel and unit",
+              "oil_deliveries_text": "Fuel deliveries or bills",
+              "tank_gallons": "Tank or storage size",
+              "oil_rate": "Fuel per heating hour"
+            },
+            "data_description": {
+              "boiler_zones": "Thermostats or switches that call for heat.",
+              "boiler_name": "What to call the heating system.",
+              "fuel": "The fuel, and the unit you measure it in.",
+              "oil_deliveries_text": "One per line, for example 2026-11-03: 142.5, in the unit chosen above.",
+              "tank_gallons": "In the unit chosen above. Use 0 if unknown.",
+              "oil_rate": "In the unit chosen above, if you know it. 0 means learn from deliveries."
+            }
+          },
+          "learning": {
+            "name": "Learning",
+            "description": "Which big appliances are electric, and how much history to learn from.",
+            "data": {
+              "electric_appliances": "Electric appliances",
+              "learn_days": "Days of history"
+            },
+            "data_description": {
+              "electric_appliances": "Untick a gas dryer or gas water heater and its rule is turned off.",
+              "learn_days": "How much history to learn from at startup."
+            }
+          },
           "thresholds": {
             "name": "Detection thresholds (advanced)",
             "description": "How the pattern rules recognise appliances. The defaults were tuned on one house with a Tesla Powerwall. If your dryer or water heater shows up under the wrong label, adjust these. Only values you change are saved; energy already counted is not revised.",
@@ -133,18 +287,7 @@
           }
         },
         "data_description": {
-          "devices": "Each device gets its own sensors.",
-          "electric_appliances": "Untick a gas dryer or gas water heater and its rule is turned off.",
-          "groups": "One combined sensor for each group you pick.",
-          "exclude": "Devices you don't want counted in the groups above.",
-          "learn_days": "How much history to learn from at startup.",
-          "boiler_zones": "Thermostats or switches that call for heat. A boiler, furnace or pellet stove is counted as one appliance.",
-          "boiler_name": "What to call the heating system.",
-          "fuel": "The fuel, and the unit you measure it in.",
-          "oil_deliveries_text": "One per line, for example 2026-11-03: 142.5, in the unit chosen above.",
-          "tank_gallons": "In the unit chosen above. Use 0 if unknown.",
-          "oil_rate": "In the unit chosen above, if you know it. 0 means learn from deliveries.",
-          "edit_wattages": "Tick this to pick a light, TV or other device and say how many watts it uses. Lights under about 20 W can't be measured."
+          "edit_wattages": "Tick this to pick a device and say how many bulbs or watts it has."
         }
       },
       "wattages": {
@@ -166,6 +309,11 @@
           "remove": "Tick any you want to delete.",
           "add_another": "Keeps this screen open for the next device."
         }
+      },
+      "new_watts": {
+        "title": "Watts for new devices",
+        "description": "Optional. If you know how many watts a new device uses, enter it. Leave 0 and Load Detective learns it from your home's power. Lights are filled with a typical bulb; for several bulbs on one switch, tick the wattages box on the previous screen.",
+        "data": {}
       }
     },
     "error": {
