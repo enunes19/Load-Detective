@@ -35,10 +35,22 @@ from .const import (
     GROUP_DOMAINS,
     WATCH_DOMAINS,
 )
-from .suggest import best_power_sensor, source_problem, suggest_devices
+from .suggest import (
+    WATTS_MODES,
+    add_wattage,
+    best_power_sensor,
+    describe_watts,
+    source_problem,
+    suggest_devices,
+    typical_watts,
+)
 
 CONF_NAME = "name"
-CONF_WATTS_TEXT = "watts_text"
+CONF_WATTS_TEXT = "watts_text"  # old free-text box; still read if present
+CONF_EDIT_WATTS = "edit_wattages"
+W_ENTITY, W_COUNT, W_EACH, W_MODE, W_REMOVE, W_MORE = (
+    "entity", "count", "watts_each", "mode", "remove", "add_another",
+)
 CONF_DELIVERIES_TEXT = "oil_deliveries_text"
 HEATING_DOMAINS = ["climate", "switch", "binary_sensor", "input_boolean", "fan"]
 ELECTRIC_CHOICES = {"water_heater": "Water heater", "dryer": "Dryer"}
@@ -161,14 +173,6 @@ def _devices_schema(defaults: dict[str, Any], in_gallons: bool = True) -> vol.Sc
                 CONF_EXCLUDE, default=defaults.get(CONF_EXCLUDE, [])
             ): selector.EntitySelector(selector.EntitySelectorConfig(multiple=True)),
             vol.Optional(
-                CONF_WATTS_TEXT,
-                default=(
-                    _watts_to_text(defaults.get(CONF_WATTS, {}))
-                    if in_gallons
-                    else defaults.get(CONF_WATTS_TEXT, "")
-                ),
-            ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
-            vol.Optional(
                 CONF_LEARN_DAYS,
                 default=defaults.get(CONF_LEARN_DAYS, DEFAULT_LEARN_DAYS),
             ): selector.NumberSelector(
@@ -216,6 +220,7 @@ def _devices_schema(defaults: dict[str, Any], in_gallons: bool = True) -> vol.Sc
                 _thresholds_schema(defaults.get(CONF_THRESHOLDS, {})),
                 {"collapsed": True},
             ),
+            vol.Optional(CONF_EDIT_WATTS, default=False): selector.BooleanSelector(),
         }
     )
 
@@ -228,8 +233,12 @@ class BadThresholds(ValueError):
     pass
 
 
-def _clean_devices(user_input: dict[str, Any]) -> dict[str, Any]:
-    """Turn form input into stored options. Raises ValueError on bad input."""
+def _clean_devices(user_input: dict[str, Any], existing: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Turn form input into stored options. Raises ValueError on bad input.
+
+    existing: the options already saved. Anything the form doesn't ask about (known
+    wattages, loads the user named) is kept, so saving the form never loses it.
+    """
     fuel = fuel_spec(user_input.get(CONF_FUEL), user_input.get(CONF_OIL_UNIT))["choice"]
     per = _per_base(fuel)
     try:
@@ -240,7 +249,7 @@ def _clean_devices(user_input: dict[str, Any]) -> dict[str, Any]:
     thresholds = clean_overrides(user_input.get(CONF_THRESHOLDS, {}))
     if validate_overrides(thresholds):
         raise BadThresholds("thresholds out of range or contradictory")
-    return {
+    cleaned = {
         CONF_THRESHOLDS: thresholds,
         CONF_BOILER_ZONES: list(user_input.get(CONF_BOILER_ZONES, [])),
         CONF_BOILER_NAME: (user_input.get(CONF_BOILER_NAME) or DEFAULT_BOILER_NAME).strip(),
@@ -254,16 +263,131 @@ def _clean_devices(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_DEVICES: list(user_input.get(CONF_DEVICES, [])),
         CONF_GROUPS: list(user_input.get(CONF_GROUPS, [])),
         CONF_EXCLUDE: list(user_input.get(CONF_EXCLUDE, [])),
-        CONF_WATTS: _text_to_watts(user_input.get(CONF_WATTS_TEXT, "")),
+        CONF_WATTS: (
+            _text_to_watts(user_input[CONF_WATTS_TEXT])
+            if CONF_WATTS_TEXT in user_input
+            else dict((existing or {}).get(CONF_WATTS, {}))
+        ),
         CONF_LEARN_DAYS: int(user_input.get(CONF_LEARN_DAYS, DEFAULT_LEARN_DAYS)),
     }
+    return {**(existing or {}), **cleaned}
 
 
-class LoadDetectiveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class _WattageStepMixin:
+    """The "known wattages" screens, shared by first setup and the Configure button.
+
+    Instead of typing entity IDs, the user picks a device, says how many of it there
+    are (bulbs on a switch) and how many watts each uses. Choosing a kind of device
+    with no watts filled in pre-fills a typical value for that kind. Existing entries
+    can be removed in the same screen, and "add another" keeps the screen open.
+    """
+
+    _options: dict[str, Any]
+    _typical_for: str | None = None
+
+    def _friendly_names(self) -> dict[str, str]:
+        return {
+            st.entity_id: st.attributes.get("friendly_name") or st.entity_id
+            for st in self.hass.states.async_all()
+        }
+
+    async def _finish_flow(self):  # implemented by each flow
+        raise NotImplementedError
+
+    def _wattage_schema(self, defaults: dict[str, Any]) -> vol.Schema:
+        watts = self._options.get(CONF_WATTS, {})
+        names = self._friendly_names()
+        fields: dict[Any, Any] = {}
+        entity = defaults.get(W_ENTITY)
+        fields[
+            vol.Optional(W_ENTITY, **({"default": entity} if entity else {}))
+        ] = selector.EntitySelector(selector.EntitySelectorConfig(domain=WATCH_DOMAINS))
+        fields[vol.Optional(W_COUNT, default=defaults.get(W_COUNT, 1))] = selector.NumberSelector(
+            selector.NumberSelectorConfig(min=1, max=100, step=1, mode=selector.NumberSelectorMode.BOX)
+        )
+        fields[vol.Optional(W_EACH, default=defaults.get(W_EACH, 0))] = selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=0, max=20000, step=0.5, unit_of_measurement="W", mode=selector.NumberSelectorMode.BOX
+            )
+        )
+        fields[vol.Optional(W_MODE, default=defaults.get(W_MODE, "any"))] = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[
+                    selector.SelectOptionDict(value="any", label="Any (the usual choice)"),
+                    selector.SelectOptionDict(value="cooling", label="Cooling only"),
+                    selector.SelectOptionDict(value="heating", label="Heating only"),
+                    selector.SelectOptionDict(value="fan_only", label="Fan only"),
+                ],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        )
+        if watts:
+            fields[vol.Optional(W_REMOVE, default=[])] = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        selector.SelectOptionDict(
+                            value=key,
+                            label=f"{names.get(key.partition('|')[0], key)}: {value:g} W",
+                        )
+                        for key, value in sorted(watts.items())
+                    ],
+                    multiple=True,
+                    mode=selector.SelectSelectorMode.LIST,
+                )
+            )
+        fields[vol.Optional(W_MORE, default=False)] = selector.BooleanSelector()
+        return vol.Schema(fields)
+
+    def _wattage_form(self, defaults, errors=None, note=""):
+        return self.async_show_form(
+            step_id="wattages",
+            data_schema=self._wattage_schema(defaults),
+            errors=errors or {},
+            description_placeholders={
+                "current": describe_watts(self._options.get(CONF_WATTS, {}), self._friendly_names()),
+                "note": note,
+            },
+        )
+
+    async def async_step_wattages(self, user_input=None):
+        if user_input is None:
+            return self._wattage_form({})
+        watts = dict(self._options.get(CONF_WATTS, {}))
+        for key in user_input.get(W_REMOVE, []):
+            watts.pop(key, None)
+        self._options = {**self._options, CONF_WATTS: watts}
+        entity = user_input.get(W_ENTITY)
+        each = float(user_input.get(W_EACH) or 0)
+        more = bool(user_input.get(W_MORE))
+        if entity:
+            if each <= 0:
+                typical = typical_watts(entity)
+                if typical:
+                    note = (
+                        f"A typical {typical[1]} uses about {typical[0]:g} W, so that is filled in. "
+                        "Change it if yours is different, then press Submit."
+                    )
+                    return self._wattage_form({**user_input, W_EACH: typical[0]}, note=note)
+                return self._wattage_form(user_input, errors={W_EACH: "watts_needed"})
+            try:
+                watts = add_wattage(
+                    watts, entity, user_input.get(W_COUNT) or 1, each,
+                    user_input.get(W_MODE) if user_input.get(W_MODE) in WATTS_MODES else None,
+                )
+            except ValueError:
+                return self._wattage_form(user_input, errors={W_EACH: "watts_needed"})
+            self._options = {**self._options, CONF_WATTS: watts}
+        if more:
+            return self._wattage_form({})
+        return await self._finish_flow()
+
+
+class LoadDetectiveConfigFlow(_WattageStepMixin, config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
+        self._options: dict[str, Any] = {}
 
     def _power_candidates(self):
         """(entity_id, name, unit, state) for every power sensor Home Assistant has."""
@@ -324,9 +448,10 @@ class LoadDetectiveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except ValueError:
                 errors[CONF_WATTS_TEXT] = "invalid_watts"
             else:
-                return self.async_create_entry(
-                    title=self._data[CONF_NAME], data=self._data, options=options
-                )
+                self._options = options
+                if user_input.get(CONF_EDIT_WATTS):
+                    return await self.async_step_wattages()
+                return await self._finish_flow()
         if user_input is None:
             # First visit: pre-select thermostats and dehumidifiers worth watching.
             defaults: dict[str, Any] = {CONF_DEVICES: self._suggested_devices()}
@@ -336,6 +461,11 @@ class LoadDetectiveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="devices",
             data_schema=_devices_schema(defaults, in_gallons=False),
             errors=errors,
+        )
+
+    async def _finish_flow(self):
+        return self.async_create_entry(
+            title=self._data[CONF_NAME], data=self._data, options=self._options
         )
 
     def _suggested_devices(self) -> list[str]:
@@ -352,14 +482,19 @@ class LoadDetectiveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return LoadDetectiveOptionsFlow()
 
 
-class LoadDetectiveOptionsFlow(config_entries.OptionsFlow):
+class LoadDetectiveOptionsFlow(_WattageStepMixin, config_entries.OptionsFlow):
     """Change which devices are watched (Configure button on the integration)."""
+
+    _options: dict[str, Any] = {}
+
+    async def _finish_flow(self):
+        return self.async_create_entry(title="", data=self._options)
 
     async def async_step_init(self, user_input=None):
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
-                options = _clean_devices(user_input)
+                options = _clean_devices(user_input, dict(self.config_entry.options))
             except BadDeliveries:
                 errors[CONF_DELIVERIES_TEXT] = "invalid_deliveries"
             except BadThresholds:
@@ -367,7 +502,10 @@ class LoadDetectiveOptionsFlow(config_entries.OptionsFlow):
             except ValueError:
                 errors[CONF_WATTS_TEXT] = "invalid_watts"
             else:
-                return self.async_create_entry(title="", data=options)
+                self._options = options
+                if user_input.get(CONF_EDIT_WATTS):
+                    return await self.async_step_wattages()
+                return await self._finish_flow()
         if user_input is not None:  # show what they typed again, with the error
             schema = _devices_schema(user_input, in_gallons=False)
         else:

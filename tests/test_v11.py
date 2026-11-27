@@ -239,6 +239,28 @@ class FuelTests(unittest.TestCase):
             self.assertIn(unit, factors)
 
 
+class WattageHelperTests(unittest.TestCase):
+    def test_typical_values_by_device_type(self):
+        self.assertEqual(S.typical_watts("light.kitchen")[0], 9.0)
+        self.assertEqual(S.typical_watts("media_player.tv")[0], 100.0)
+        self.assertIsNone(S.typical_watts("switch.pump"))
+
+    def test_add_multiplies_and_modes_only_for_climate(self):
+        w = S.add_wattage({}, "light.kitchen", 6, 9)
+        self.assertEqual(w, {"light.kitchen": 54.0})
+        w = S.add_wattage(w, "climate.den", 1, 800, "cooling")
+        self.assertEqual(w["climate.den|cooling"], 800.0)
+        w = S.add_wattage(w, "light.hall", 1, 5, "cooling")
+        self.assertIn("light.hall", w)
+        for bad in ((0, 9), (2, 0), (2, -1)):
+            with self.assertRaises(ValueError):
+                S.add_wattage({}, "light.a", *bad)
+
+    def test_describe(self):
+        self.assertEqual(S.describe_watts({}), "Nothing added yet.")
+        self.assertIn("Kitchen: 54 W", S.describe_watts({"light.k": 54.0}, {"light.k": "Kitchen"}))
+
+
 class RenameTests(unittest.TestCase):
     DATA = {"source": "sensor.home_load"}
     OPTIONS = {

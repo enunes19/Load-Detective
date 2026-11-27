@@ -79,3 +79,50 @@ def suggest_devices(entities) -> list[str]:
         if domain == "humidifier" or (domain == "climate" and attributes.get("hvac_action") is not None):
             out.append(entity_id)
     return sorted(out)
+
+
+# What a typical device of each kind draws while on, to pre-fill the wattage form.
+# Rough on purpose: it is a starting point the user can change.
+TYPICAL_WATTS = {
+    "light": (9.0, "LED bulb"),
+    "media_player": (100.0, "TV or media player"),
+    "fan": (50.0, "fan"),
+    "humidifier": (300.0, "dehumidifier"),
+}
+
+WATTS_MODES = ("cooling", "heating", "fan_only")
+
+
+def typical_watts(entity_id: str) -> tuple[float, str] | None:
+    """(watts, what it is) typical for this kind of entity, or None if there is no good guess."""
+    return TYPICAL_WATTS.get(entity_id.split(".", 1)[0])
+
+
+def add_wattage(watts: dict, entity_id: str, count: float, each: float, mode: str | None = None) -> dict:
+    """A copy of watts with entity_id (or entity_id|mode for a thermostat) set to count x each.
+
+    Raises ValueError for a bad count or wattage.
+    """
+    total = float(count) * float(each)
+    if float(count) < 1 or float(each) <= 0 or total <= 0:
+        raise ValueError("count and watts must be positive")
+    key = entity_id
+    if mode and mode in WATTS_MODES and entity_id.startswith("climate."):
+        key = f"{entity_id}|{mode}"
+    out = dict(watts)
+    out[key] = round(total, 2)
+    return out
+
+
+def describe_watts(watts: dict, names: dict | None = None) -> str:
+    """A readable list of the saved wattages, for the form's description."""
+    if not watts:
+        return "Nothing added yet."
+    names = names or {}
+    lines = []
+    for key, value in sorted(watts.items()):
+        entity, _sep, mode = key.partition("|")
+        label = names.get(entity) or entity
+        suffix = f" ({mode.replace('_', ' ')})" if mode else ""
+        lines.append(f"- {label}{suffix}: {value:g} W")
+    return "\n".join(lines)

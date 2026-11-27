@@ -11,20 +11,20 @@
       },
       "devices": {
         "title": "Devices to watch",
-        "description": "Everything on this screen is optional: the built-in appliance rules (water heater, dryer, cooking, coffee maker and more) work with no devices at all, and you can add devices later with the Configure button. Thermostats that report heating and cooling, and dehumidifiers, are already selected. Load Detective learns each device's wattage from how much your home's power jumps when it turns on or off. Lights under about 20 W usually can't be measured; give those a wattage below. For an oil, gas or propane boiler or furnace, or a pellet stove, put its thermostats or on/off switch under Heating system instead of Devices; that also tracks heating hours and fuel use.",
+        "description": "Everything on this screen is optional: the built-in appliance rules (water heater, dryer, cooking, coffee maker and more) work with no devices at all, and you can add devices later with the Configure button. Thermostats that report heating and cooling, and dehumidifiers, are already selected. Load Detective learns each device's wattage from how much your home's power jumps when it turns on or off. Lights under about 20 W usually can't be measured; tick the wattages box below to add them. For an oil, gas or propane boiler or furnace, or a pellet stove, put its thermostats or on/off switch under Heating system instead of Devices; that also tracks heating hours and fuel use.",
         "data": {
-          "devices": "Devices (each gets its own sensors)",
-          "electric_appliances": "Which of these are electric? (untick a gas dryer or gas water heater and its rule is turned off)",
-          "groups": "Whole groups (one combined sensor each)",
-          "exclude": "Leave these out of the groups",
-          "watts_text": "Known wattages, one per line (for example  media_player.tv: 110, or for bulbs on one switch  light.kitchen: 6 x 9  for six 9 W bulbs)",
-          "learn_days": "Days of history to learn from at startup",
-          "boiler_zones": "Heating system: thermostats or switches that call for heat (a boiler, furnace or pellet stove, counted as one appliance)",
+          "devices": "Devices to watch",
+          "electric_appliances": "Electric appliances",
+          "groups": "Whole groups",
+          "exclude": "Leave out of groups",
+          "learn_days": "Days of history",
+          "boiler_zones": "Heating system",
           "boiler_name": "Heating system name",
-          "fuel": "Fuel and the unit you measure it in",
-          "oil_deliveries_text": "Fuel deliveries or bills, one per line (for example  2026-11-03: 142.5), in the unit chosen above",
-          "tank_gallons": "Tank or storage size, in the unit chosen above (0 if unknown)",
-          "oil_rate": "Fuel per heating hour, in the unit chosen above, if you know it (0 = learn from deliveries)"
+          "fuel": "Fuel and unit",
+          "oil_deliveries_text": "Fuel deliveries or bills",
+          "tank_gallons": "Tank or storage size",
+          "oil_rate": "Fuel per heating hour",
+          "edit_wattages": "Add or change known wattages next"
         },
         "sections": {
           "thresholds": {
@@ -44,6 +44,40 @@
               "morning_end_hour": "Morning window ends at hour (default 10)"
             }
           }
+        },
+        "data_description": {
+          "devices": "Each device gets its own sensors.",
+          "electric_appliances": "Untick a gas dryer or gas water heater and its rule is turned off.",
+          "groups": "One combined sensor for each group you pick.",
+          "exclude": "Devices you don't want counted in the groups above.",
+          "learn_days": "How much history to learn from at startup.",
+          "boiler_zones": "Thermostats or switches that call for heat. A boiler, furnace or pellet stove is counted as one appliance.",
+          "boiler_name": "What to call the heating system.",
+          "fuel": "The fuel, and the unit you measure it in.",
+          "oil_deliveries_text": "One per line, for example 2026-11-03: 142.5, in the unit chosen above.",
+          "tank_gallons": "In the unit chosen above. Use 0 if unknown.",
+          "oil_rate": "In the unit chosen above, if you know it. 0 means learn from deliveries.",
+          "edit_wattages": "Tick this to pick a light, TV or other device and say how many watts it uses. Lights under about 20 W can't be measured."
+        }
+      },
+      "wattages": {
+        "title": "Known wattages",
+        "description": "Pick a device and say how much power it uses. For bulbs on one switch, set how many bulbs there are and the watts of each.\n\nTypical values: LED bulb 8 to 10 W, TV 60 to 150 W, fan 30 to 70 W. Leave the watts at 0 to fill in a typical value for the kind of device.\n\n{note}\n\nAlready added:\n{current}",
+        "data": {
+          "entity": "Device",
+          "count": "How many",
+          "watts_each": "Watts each",
+          "mode": "Only when",
+          "remove": "Remove these",
+          "add_another": "Add another after this"
+        },
+        "data_description": {
+          "entity": "A light, media player, fan, thermostat or similar.",
+          "count": "Bulbs on one switch, for example 6.",
+          "watts_each": "Power of one, in watts.",
+          "mode": "Thermostats only: use this wattage only in this mode.",
+          "remove": "Tick any you want to delete.",
+          "add_another": "Keeps this screen open for the next device."
         }
       }
     },
@@ -53,7 +87,8 @@
       "invalid_thresholds": "The detection thresholds don't make sense together: a minimum must be below its maximum, the coffee maker limit below the toaster oven limit, and the morning window must start before it ends.",
       "source_unavailable": "Home Assistant can't read this sensor right now. Pick another one, or try again once it shows a value.",
       "source_bad_unit": "This sensor doesn't report power in W or kW, so its numbers would be wrong. Pick a power sensor.",
-      "source_negative": "This sensor goes below zero, which usually means it's net grid power (import minus export). Pick the sensor for your home's total consumption instead, such as the home load."
+      "source_negative": "This sensor goes below zero, which usually means it's net grid power (import minus export). Pick the sensor for your home's total consumption instead, such as the home load.",
+      "watts_needed": "Enter the watts for one, or pick a different device."
     },
     "abort": {
       "already_configured": "Load Detective is already set up for this sensor."
@@ -65,18 +100,18 @@
         "title": "Devices to watch",
         "description": "Changes take effect right away, and what Load Detective has already learned is kept.",
         "data": {
-          "devices": "Devices (each gets its own sensors)",
-          "electric_appliances": "Which of these are electric? (untick a gas dryer or gas water heater and its rule is turned off)",
-          "groups": "Whole groups (one combined sensor each)",
-          "exclude": "Leave these out of the groups",
-          "watts_text": "Known wattages, one per line (for example  media_player.tv: 110, or for bulbs on one switch  light.kitchen: 6 x 9  for six 9 W bulbs)",
-          "learn_days": "Days of history to learn from at startup",
-          "boiler_zones": "Heating system: thermostats or switches that call for heat (a boiler, furnace or pellet stove, counted as one appliance)",
+          "devices": "Devices to watch",
+          "electric_appliances": "Electric appliances",
+          "groups": "Whole groups",
+          "exclude": "Leave out of groups",
+          "learn_days": "Days of history",
+          "boiler_zones": "Heating system",
           "boiler_name": "Heating system name",
-          "fuel": "Fuel and the unit you measure it in",
-          "oil_deliveries_text": "Fuel deliveries or bills, one per line (for example  2026-11-03: 142.5), in the unit chosen above",
-          "tank_gallons": "Tank or storage size, in the unit chosen above (0 if unknown)",
-          "oil_rate": "Fuel per heating hour, in the unit chosen above, if you know it (0 = learn from deliveries)"
+          "fuel": "Fuel and unit",
+          "oil_deliveries_text": "Fuel deliveries or bills",
+          "tank_gallons": "Tank or storage size",
+          "oil_rate": "Fuel per heating hour",
+          "edit_wattages": "Add or change known wattages next"
         },
         "sections": {
           "thresholds": {
@@ -96,13 +131,48 @@
               "morning_end_hour": "Morning window ends at hour (default 10)"
             }
           }
+        },
+        "data_description": {
+          "devices": "Each device gets its own sensors.",
+          "electric_appliances": "Untick a gas dryer or gas water heater and its rule is turned off.",
+          "groups": "One combined sensor for each group you pick.",
+          "exclude": "Devices you don't want counted in the groups above.",
+          "learn_days": "How much history to learn from at startup.",
+          "boiler_zones": "Thermostats or switches that call for heat. A boiler, furnace or pellet stove is counted as one appliance.",
+          "boiler_name": "What to call the heating system.",
+          "fuel": "The fuel, and the unit you measure it in.",
+          "oil_deliveries_text": "One per line, for example 2026-11-03: 142.5, in the unit chosen above.",
+          "tank_gallons": "In the unit chosen above. Use 0 if unknown.",
+          "oil_rate": "In the unit chosen above, if you know it. 0 means learn from deliveries.",
+          "edit_wattages": "Tick this to pick a light, TV or other device and say how many watts it uses. Lights under about 20 W can't be measured."
+        }
+      },
+      "wattages": {
+        "title": "Known wattages",
+        "description": "Pick a device and say how much power it uses. For bulbs on one switch, set how many bulbs there are and the watts of each.\n\nTypical values: LED bulb 8 to 10 W, TV 60 to 150 W, fan 30 to 70 W. Leave the watts at 0 to fill in a typical value for the kind of device.\n\n{note}\n\nAlready added:\n{current}",
+        "data": {
+          "entity": "Device",
+          "count": "How many",
+          "watts_each": "Watts each",
+          "mode": "Only when",
+          "remove": "Remove these",
+          "add_another": "Add another after this"
+        },
+        "data_description": {
+          "entity": "A light, media player, fan, thermostat or similar.",
+          "count": "Bulbs on one switch, for example 6.",
+          "watts_each": "Power of one, in watts.",
+          "mode": "Thermostats only: use this wattage only in this mode.",
+          "remove": "Tick any you want to delete.",
+          "add_another": "Keeps this screen open for the next device."
         }
       }
     },
     "error": {
       "invalid_watts": "Each line must look like  light.porch: 9",
       "invalid_deliveries": "Each line must look like  2026-11-03: 142.5  (date, then the amount in your chosen unit)",
-      "invalid_thresholds": "The detection thresholds don't make sense together: a minimum must be below its maximum, the coffee maker limit below the toaster oven limit, and the morning window must start before it ends."
+      "invalid_thresholds": "The detection thresholds don't make sense together: a minimum must be below its maximum, the coffee maker limit below the toaster oven limit, and the morning window must start before it ends.",
+      "watts_needed": "Enter the watts for one, or pick a different device."
     }
   },
   "issues": {

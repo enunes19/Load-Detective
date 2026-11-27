@@ -110,6 +110,62 @@ class HarnessTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 parse(bad)
 
+    def _options_flow(self, options):
+        cf = INSTALLED[1]("config_flow")
+        flow = cf.LoadDetectiveOptionsFlow.__new__(cf.LoadDetectiveOptionsFlow)
+        flow.hass = self.hass
+        flow.config_entry = ha_stub.Entry({"source": "sensor.home_load"}, options)
+        flow._options = dict(options)
+        flow.async_show_form = lambda **kw: ("form", kw)
+        flow.async_create_entry = lambda **kw: ("create", kw)
+        return flow
+
+    def test_wattage_step_picks_a_device_and_fills_a_typical_value(self):
+        flow = self._options_flow({"named_loads": {"x": 1}, "watts": {"fan.a": 40.0}})
+        kind, kw = run(flow.async_step_wattages(None))
+        self.assertEqual(kind, "form")
+        self.assertIn("40", kw["description_placeholders"]["current"])
+        # a light with no watts: a typical bulb is filled in, nothing saved yet
+        kind, kw = run(flow.async_step_wattages({"entity": "light.kitchen", "count": 6, "watts_each": 0}))
+        self.assertEqual(kind, "form")
+        self.assertIn("LED bulb", kw["description_placeholders"]["note"])
+        self.assertNotIn("light.kitchen", flow._options["watts"])
+        # submit with the filled-in value: 6 x 9 W, and the flow finishes keeping named loads
+        kind, kw = run(flow.async_step_wattages({"entity": "light.kitchen", "count": 6, "watts_each": 9, "remove": ["fan.a"]}))
+        self.assertEqual(kind, "create")
+        self.assertEqual(kw["data"]["watts"], {"light.kitchen": 54.0})
+        self.assertEqual(kw["data"]["named_loads"], {"x": 1})
+
+    def test_wattage_step_needs_watts_when_there_is_no_typical_value(self):
+        flow = self._options_flow({})
+        kind, kw = run(flow.async_step_wattages({"entity": "switch.pump", "count": 1, "watts_each": 0}))
+        self.assertEqual(kind, "form")
+        self.assertEqual(kw["errors"], {"watts_each": "watts_needed"})
+
+    def test_wattage_step_add_another_keeps_the_screen_open(self):
+        flow = self._options_flow({})
+        kind, _ = run(flow.async_step_wattages({"entity": "media_player.tv", "count": 1, "watts_each": 110, "add_another": True}))
+        self.assertEqual(kind, "form")
+        self.assertEqual(flow._options["watts"], {"media_player.tv": 110.0})
+
+    def test_saving_the_devices_form_keeps_wattages_and_named_loads(self):
+        cf = INSTALLED[1]("config_flow")
+        existing = {"watts": {"light.a": 9.0}, "named_loads": {"k": {"name": "Pump"}}}
+        out = cf._clean_devices({"thresholds": {}, "edit_wattages": True}, existing)
+        self.assertEqual(out["watts"], {"light.a": 9.0})
+        self.assertEqual(out["named_loads"], {"k": {"name": "Pump"}})
+        self.assertNotIn("edit_wattages", out)
+
+    def test_form_labels_are_short(self):
+        import json
+        d = json.load(open(os.path.join(PKG, "translations", "en.json")))
+        for part in ("config", "options"):
+            step = d[part]["step"]["devices" if part == "config" else "init"]
+            for key, label in step["data"].items():
+                self.assertLessEqual(len(label), 40, key)
+            self.assertIn("wattages", d[part]["step"])
+            self.assertIn("watts_needed", d[part]["error"])
+
     def test_non_electric_appliances_switch_rules_off_and_hide_their_sensors(self):
         s = self.sensor
         d = self.detective(electric_appliances=["water_heater"])  # dryer is gas

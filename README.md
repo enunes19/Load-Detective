@@ -48,9 +48,13 @@ so other homes' appliances may need different thresholds.
    - **Devices:** each gets its own sensors. Thermostats get three: heating,
      cooling and fan.
    - **Whole groups:** for example Lights, with one combined sensor.
-   - **Known wattages:** one per line, like `media_player.tv: 110`. For
-     bulbs on one smart switch, give the count and the watts of each bulb:
-     `light.kitchen: 6 x 9` (six 9 W bulbs, saved as 54 W).
+   - **Known wattages:** tick **Add or change known wattages next** and a
+     second screen opens. Pick the device from the list (a light, TV, fan,
+     thermostat), say how many there are and the watts of each. For six 9 W
+     bulbs on one switch, choose the light, enter 6 and 9. Leave the watts at 0
+     and a typical value for that kind of device is filled in (LED bulb 9 W,
+     TV 100 W, fan 50 W) for you to adjust. Tick **Add another** to keep going,
+     or tick entries under **Remove these** to delete them.
    - **Days of history:** how far back to learn from at startup (default 7).
    - **Detection thresholds (advanced):** a collapsed section; see
      [Tuning the pattern rules](#tuning-the-pattern-rules).
